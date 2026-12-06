@@ -85,6 +85,81 @@ TEMP_DIR = tempfile.gettempdir()
 SAMPLED_IP_TXT = os.path.join(TEMP_DIR, "cfst_temp_sampled_ip.txt")
 RESULT_CSV = os.path.join(TEMP_DIR, "cfst_temp_result.csv")
 
+# Cloudflare 官方 IPv4 网段（用于识别并剔除冒牌 ProxyIP）
+CF_OFFICIAL_CIDRS = [
+    "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22",
+    "141.101.64.0/18", "108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20",
+    "197.234.240.0/22", "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13",
+    "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22"
+]
+CF_OFFICIAL_NETS = [ipaddress.ip_network(c) for c in CF_OFFICIAL_CIDRS]
+
+def is_cf_official_ip(ip_str):
+    try:
+        ip_obj = ipaddress.ip_address(ip_str.strip())
+        if ip_obj.version != 4:
+            return False
+        return any(ip_obj in net for net in CF_OFFICIAL_NETS)
+    except Exception:
+        return False
+
+# 机房三字码 / 地区标识 <-> 国家码映射（用于精准按国直拉非 CF 第三方反代 IP）
+COLO_TO_COUNTRY = {
+    "NRT": "JP", "HND": "JP", "KIX": "JP", "FUK": "JP", "OKA": "JP",
+    "HKG": "HK",
+    "SIN": "SG",
+    "ICN": "KR", "PUS": "KR",
+    "TPE": "TW", "KHH": "TW",
+    "SJC": "US", "LAX": "US", "SFO": "US", "SEA": "US", "ORD": "US",
+    "DFW": "US", "IAD": "US", "JFK": "US", "EWR": "US", "MIA": "US",
+    "ATL": "US", "DEN": "US", "PHX": "US", "BOS": "US", "LAS": "US",
+    "YYZ": "CA", "YVR": "CA", "YUL": "CA",
+    "FRA": "DE", "DUS": "DE", "MUC": "DE", "TXL": "DE", "HAM": "DE",
+    "LHR": "GB", "MAN": "GB",
+    "AMS": "NL",
+    "CDG": "FR", "MRS": "FR",
+    "ZRH": "CH", "ARN": "SE", "HEL": "FI", "WAW": "PL", "SYD": "AU", "MEL": "AU"
+}
+
+COUNTRY_TO_COLOS = {}
+for _colo, _cc in COLO_TO_COUNTRY.items():
+    COUNTRY_TO_COLOS.setdefault(_cc, set()).add(_colo)
+
+def parse_region_targets(region_str):
+    """把前端传来的地区/机房字符串解析为 (target_countries_list, target_colos_set)"""
+    if not region_str or region_str.strip().upper() == "ALL":
+        return [], set()
+    countries = []
+    colos = set()
+    for token in re.split(r"[,;\s/]+", region_str.strip().upper()):
+        if not token or token == "ALL":
+            continue
+        if len(token) == 2 and token.isalpha():
+            if token not in countries:
+                countries.append(token)
+            colos.update(COUNTRY_TO_COLOS.get(token, set()))
+        elif len(token) == 3 and token.isalpha():
+            colos.add(token)
+            cc = COLO_TO_COUNTRY.get(token)
+            if cc and cc not in countries:
+                countries.append(cc)
+    return countries, colos
+
+def fetch_url_text(url, timeout=12):
+    """带系统代理支持与镜像回退的轻量文本拉取"""
+    urls_to_try = [url]
+    if url.startswith("https://raw.githubusercontent.com/"):
+        urls_to_try.append("https://ghfast.top/" + url)
+    last_err = None
+    for u in urls_to_try:
+        try:
+            req = urllib.request.Request(u, headers={"User-Agent": "CF-Pulse/3.0"})
+            with urllib.request.urlopen(req, timeout=timeout) as res:
+                return res.read().decode("utf-8", errors="ignore")
+        except Exception as e:
+            last_err = e
+    raise last_err if last_err else RuntimeError("fetch failed")
+
 class TaskManager:
     def __init__(self):
         self.lock = threading.RLock()
@@ -153,12 +228,40 @@ class TaskManager:
 
             ip_version = params.get("ip_version", "ipv4")
             sample_count = int(params.get("sample_count", 150))
+            source_mode = params.get("source_mode", "official").strip()
+            region = params.get("region", "SJC,LAX,SFO,SEA").strip()
+            port = int(params.get("port", 443))
             use_custom_file = False
-            
-            # 1. 抽样处理
-            if sample_count > 0:
+
+            sys_proxy = get_system_proxy_url()
+            if sys_proxy:
+                self.add_log(f"[⚠️ 提示] 检测到本机正开启系统代理 ({sys_proxy})，测速结果可能被代理污染，建议测速时直连或放行白名单。")
+
+            # 1. 抽样处理（支持 CF 官方网段 vs 非 CF 第三方地区反代库）
+            if source_mode == "proxy_pool":
+                target_countries, target_colos = parse_region_targets(region)
+                self.add_log(f"[*] 源模式: 非 CF 第三方反代库 | 目标地区: [{region}] -> 国家 {target_countries or 'ALL'} | 端口: {port}")
+                pool = proxy_task_manager.get_candidates_for_region(region, port=port, logger=self.add_log)
+                ips_for_cfst = []
+                seen_ip = set()
+                for item in pool:
+                    ip_val = item["ip"]
+                    if ip_val not in seen_ip and ":" not in ip_val:
+                        seen_ip.add(ip_val)
+                        ips_for_cfst.append(ip_val)
+                if not ips_for_cfst:
+                    self.add_log("[!] 未拉取到匹配的第三方反代 IP，请检查网络或切换地区后重试。")
+                    return
+                if sample_count > 0 and len(ips_for_cfst) > sample_count:
+                    random.shuffle(ips_for_cfst)
+                    ips_for_cfst = ips_for_cfst[:sample_count]
+                with open(SAMPLED_IP_TXT, "w", encoding="utf-8") as f:
+                    f.write("\n".join(ips_for_cfst))
+                use_custom_file = True
+                self.add_log(f"[✓] 已备好 {len(ips_for_cfst)} 个真实非 CF 第三方反代 IP，送入核心引擎测速...")
+            elif sample_count > 0:
                 proto_name = "IPv6" if ip_version == "ipv6" else "IPv4"
-                self.add_log(f"[*] 协议栈: {proto_name} | 正在随机抽取 {sample_count} 个候选 IP 节点...")
+                self.add_log(f"[*] 协议栈: {proto_name} | 正在随机抽取 {sample_count} 个 CF 官方候选 IP 节点...")
                 sampled_ips = self._sample_ips(sample_count, ip_version, ip_txt=ip_txt, ipv6_txt=ipv6_txt)
                 with open(SAMPLED_IP_TXT, "w", encoding="utf-8") as f:
                     f.write("\n".join(sampled_ips))
@@ -183,7 +286,6 @@ class TaskManager:
             cmd.extend(["-o", RESULT_CSV])
 
             # 端口
-            port = int(params.get("port", 443))
             cmd.extend(["-tp", str(port)])
             self.add_log(f"[*] 测速端口: {port}")
 
@@ -195,9 +297,11 @@ class TaskManager:
             ping_count = int(params.get("ping_count", 4))
             cmd.extend(["-t", str(ping_count)])
 
-            # 地区匹配
-            region = params.get("region", "SJC,LAX,SFO,SEA").strip()
-            if region and region.upper() != "ALL":
+            # 地区匹配（官方库使用 -cfcolo 强过滤；非 CF 反代库已按物理国家预筛，开启 -httping 读取实际机房即可）
+            if source_mode == "proxy_pool":
+                cmd.append("-httping")
+                self.add_log(f"[*] 第三方反代模式: 已按地区 [{region}] 预筛，启用 HTTPing 校验真实机房与延迟")
+            elif region and region.upper() != "ALL":
                 cmd.append("-httping")
                 cmd.extend(["-cfcolo", region])
                 self.add_log(f"[*] 机房过滤: HTTPing 匹配 [{region}]")
@@ -417,33 +521,12 @@ class ProxyIPTaskManager:
         self.end_time = 0
         self.current_port = 443
         self.cached_sources = []
+        self.country_cache = {}
         self._init_builtin_sources()
 
     def _init_builtin_sources(self):
-        # 预载入高质量优质备选池（覆盖各地区优质反代节点）
-        self.cached_sources = [
-            {"ip": "104.16.1.1", "port": 443, "colo": "LAX", "loc": "US"},
-            {"ip": "104.24.94.139", "port": 443, "colo": "SJC", "loc": "US"},
-            {"ip": "172.67.182.203", "port": 443, "colo": "LAX", "loc": "US"},
-            {"ip": "104.21.60.2", "port": 443, "colo": "SJC", "loc": "US"},
-            {"ip": "104.16.178.15", "port": 443, "colo": "LAX", "loc": "US"},
-            {"ip": "172.67.75.148", "port": 443, "colo": "SIN", "loc": "SG"},
-            {"ip": "104.20.73.11", "port": 443, "colo": "HKG", "loc": "HK"},
-            {"ip": "104.26.12.18", "port": 443, "colo": "LHR", "loc": "GB"},
-            {"ip": "172.67.195.122", "port": 443, "colo": "SJC", "loc": "US"},
-            {"ip": "104.22.18.99", "port": 443, "colo": "LAX", "loc": "US"},
-            {"ip": "172.67.158.4", "port": 443, "colo": "HKG", "loc": "HK"},
-            {"ip": "188.114.97.7", "port": 443, "colo": "FRA", "loc": "DE"},
-            {"ip": "158.51.123.177", "port": 443, "colo": "SEA", "loc": "US"},
-            {"ip": "40.233.99.248", "port": 443, "colo": "YYZ", "loc": "CA"},
-            {"ip": "172.93.32.237", "port": 443, "colo": "YVR", "loc": "CA"},
-            {"ip": "40.233.110.251", "port": 443, "colo": "YYZ", "loc": "CA"},
-            {"ip": "68.233.122.42", "port": 443, "colo": "EWR", "loc": "US"},
-            {"ip": "70.79.240.221", "port": 443, "colo": "YVR", "loc": "CA"},
-            {"ip": "167.160.190.137", "port": 443, "colo": "YYZ", "loc": "CA"},
-            {"ip": "140.238.144.211", "port": 443, "colo": "YYZ", "loc": "CA"},
-            {"ip": "147.182.156.112", "port": 443, "colo": "YYZ", "loc": "CA"}
-        ]
+        # 仅保留非 CF 第三方反代兜底示例（启动探测或点击同步时自动从云端拉取最新全库/分国库）
+        self.cached_sources = []
 
     def add_log(self, text):
         with self.lock:
@@ -469,51 +552,170 @@ class ProxyIPTaskManager:
                 self.stop_requested = True
                 self.add_log("\n[系统提示] 正在中止 ProxyIP 探测任务...")
 
-    def fetch_sources(self):
-        self.add_log("[*] 正在从云端反代数据库同步最新 ProxyIP 池...")
-        sources = [
-            "https://raw.githubusercontent.com/xgonce/Cloudflare_IP/main/result.csv"
-        ]
-        new_items = []
-        for url in sources:
-            try:
-                req = urllib.request.Request(url, headers={"User-Agent": "CFST/2.0"})
-                with urllib.request.urlopen(req, timeout=5) as res:
-                    raw = res.read().decode("utf-8", errors="ignore")
-                    if len(raw) > 100:
-                        reader = csv.reader(io.StringIO(raw))
-                        header = next(reader, None)
-                        for r in reader:
-                            if len(r) >= 3:
-                                ip_val = r[0].strip()
-                                port_val = int(r[2].strip()) if r[2].strip().isdigit() else 443
-                                colo_val = r[5].strip() if len(r) > 5 else "N/A"
-                                if ip_val:
-                                    new_items.append({"ip": ip_val, "port": port_val, "colo": colo_val, "loc": r[4].strip() if len(r) > 4 else "N/A"})
-                        if len(new_items) > 50:
-                            break
-            except Exception as e:
-                self.add_log(f"[提示] 源请求跳过: {e}")
+    def _parse_xiaobei_lines(self, raw_text, default_cc="N/A"):
+        items = []
+        for line in raw_text.splitlines():
+            s = line.strip()
+            if not s or s.startswith("#"):
                 continue
+            remark = ""
+            if "#" in s:
+                addr, remark = s.split("#", 1)
+            else:
+                addr = s
+            addr = addr.strip()
+            if addr.startswith("["):
+                continue  # 跳过 IPv6，专注 IPv4 兼容性
+            if ":" in addr:
+                ip_val, p_str = addr.rsplit(":", 1)
+                port_val = int(p_str) if p_str.isdigit() else 443
+            else:
+                ip_val, port_val = addr, 443
+            ip_val = ip_val.strip()
+            if not ip_val or is_cf_official_ip(ip_val):
+                continue
+            loc = default_cc
+            server_cc = default_cc
+            m = re.search(r"([A-Z]{2})←([A-Z]{2}|ALL)", remark)
+            if m:
+                loc = m.group(1)
+                server_cc = m.group(2) if m.group(2) != "ALL" else loc
+            items.append({
+                "ip": ip_val,
+                "port": port_val,
+                "colo": "N/A",
+                "loc": loc,
+                "server_cc": server_cc,
+                "source": "xiaobei"
+            })
+        return items
+
+    def fetch_country_pool(self, cc, logger=None):
+        """按两位国家码直接拉取 Xiaobei09 大陆可达 IPv4 反代子库（每 2 小时自动更新）"""
+        log = logger or self.add_log
+        cc = cc.upper()
+        cached = self.country_cache.get(cc)
+        if cached and (time.time() - cached["ts"] < 1800) and cached["items"]:
+            return list(cached["items"])
+
+        collected = []
+        seen = set()
+        urls = [
+            f"https://raw.githubusercontent.com/Xiaobei09/proxyip/main/data/valid/countries/{cc}/cn4.txt",
+            f"https://raw.githubusercontent.com/Xiaobei09/proxyip/main/data/valid/countries/{cc}/v4.txt",
+        ]
+        for idx, url in enumerate(urls):
+            if idx == 1 and len(collected) >= 60:
+                break
+            try:
+                raw = fetch_url_text(url, timeout=12)
+                parsed = self._parse_xiaobei_lines(raw, default_cc=cc)
+                for it in parsed:
+                    key = f"{it['ip']}:{it['port']}"
+                    if key not in seen:
+                        seen.add(key)
+                        collected.append(it)
+            except Exception as e:
+                log(f"[提示] 拉取 {cc} 专库({idx+1})跳过: {e}")
+
+        if collected:
+            self.country_cache[cc] = {"ts": time.time(), "items": collected}
+            log(f"[✓] 已直拉 [{cc}] 专属非 CF 第三方反代库: {len(collected)} 个候选节点")
+        return list(collected)
+
+    def fetch_sources(self, logger=None):
+        log = logger or self.add_log
+        log("[*] 正在同步全球多源非 CF 反代数据库 (Xiaobei09 大陆可达库 + xgonce)...")
+        new_items = []
+
+        # 源 1: Xiaobei09 大陆可达高信誉 IPv4 反代池（约 9000+ 条，每 2 小时更新）
+        try:
+            raw = fetch_url_text("https://raw.githubusercontent.com/Xiaobei09/proxyip/main/data/valid/all_cn4_rep.txt", timeout=15)
+            parsed = self._parse_xiaobei_lines(raw)
+            new_items.extend(parsed)
+            log(f"[✓] 源1 (Xiaobei09 大陆高信誉库): 载入 {len(parsed)} 个非 CF 第三方反代 IP")
+        except Exception as e:
+            log(f"[提示] 源1 请求跳过: {e}")
+
+        # 源 2: xgonce 全球第三方反代 CSV 兜底
+        try:
+            raw = fetch_url_text("https://raw.githubusercontent.com/xgonce/Cloudflare_IP/main/result.csv", timeout=12)
+            if len(raw) > 100:
+                reader = csv.reader(io.StringIO(raw))
+                next(reader, None)
+                xg_cnt = 0
+                for r in reader:
+                    if len(r) >= 3:
+                        ip_val = r[0].strip()
+                        if not ip_val or is_cf_official_ip(ip_val):
+                            continue
+                        port_val = int(r[2].strip()) if r[2].strip().isdigit() else 443
+                        loc_val = r[4].strip().upper() if len(r) > 4 else "N/A"
+                        colo_val = r[5].strip().upper() if len(r) > 5 else "N/A"
+                        new_items.append({
+                            "ip": ip_val, "port": port_val, "colo": colo_val,
+                            "loc": loc_val, "server_cc": loc_val, "source": "xgonce"
+                        })
+                        xg_cnt += 1
+                log(f"[✓] 源2 (xgonce 全球反代库): 载入 {xg_cnt} 个非 CF 第三方反代 IP")
+        except Exception as e:
+            log(f"[提示] 源2 请求跳过: {e}")
 
         with self.lock:
             if new_items:
                 seen = set()
                 merged = []
-                for it in new_items + self.cached_sources:
+                for it in new_items:
                     key = f"{it['ip']}:{it.get('port', 443)}"
                     if key not in seen:
                         seen.add(key)
                         merged.append(it)
                 self.cached_sources = merged
                 cnt = len(self.cached_sources)
-                msg = f"[✓] 成功获取并汇总 {cnt} 个可用候选 ProxyIP！"
+                log(f"[✓] 多源汇总去重完成，当前全库共有 {cnt} 个纯非 CF 第三方反代候选 IP！")
             else:
-                cnt = len(self.cached_sources)
-                msg = f"[✓] 云端拉取暂未响应，使用内置高可用 ProxyIP 池 ({cnt} 个)。"
+                log("[!] 云端源暂时均不可达，请检查网络或手动粘贴自定义反代 IP。")
 
-        self.add_log(msg)
         return self.cached_sources
+
+    def get_candidates_for_region(self, region, port=443, logger=None):
+        """先按目标地区精准拉取与预过滤，再按端口筛选，彻底告别盲抽"""
+        log = logger or self.add_log
+        target_countries, target_colos = parse_region_targets(region)
+        pool = []
+        seen = set()
+
+        # 1. 若指定了明确国家/地区，优先按国直拉专属非 CF 反代库（必出日本/香港/新加坡/韩国！）
+        if target_countries:
+            for cc in target_countries[:5]:
+                for it in self.fetch_country_pool(cc, logger=log):
+                    key = f"{it['ip']}:{it['port']}"
+                    if key not in seen:
+                        seen.add(key)
+                        pool.append(it)
+
+        # 2. 合并全网总库中匹配地区的节点（若总库为空且尚未拉够，则同步一次总库）
+        if not self.cached_sources and (not target_countries or len(pool) < 40):
+            self.fetch_sources(logger=log)
+
+        for it in self.cached_sources:
+            if target_countries or target_colos:
+                loc_ok = it.get("loc", "").upper() in target_countries or it.get("server_cc", "").upper() in target_countries
+                colo_ok = it.get("colo", "").upper() in target_colos
+                if not (loc_ok or colo_ok):
+                    continue
+            key = f"{it['ip']}:{it['port']}"
+            if key not in seen:
+                seen.add(key)
+                pool.append(it)
+
+        # 3. 按端口筛选（port == 0 表示不限端口，保留节点原生端口）
+        if port and int(port) > 0:
+            exact = [c for c in pool if int(c.get("port", 443)) == int(port)]
+            if exact:
+                return exact
+            log(f"[提示] 目标地区在端口 {port} 精确匹配为 0，自动回退使用候选池中的全部 TLS 端口")
+        return pool
 
     def run_test(self, params):
         with self.lock:
@@ -532,37 +734,94 @@ class ProxyIPTaskManager:
         t.start()
         return True, "ProxyIP 探测任务已启动"
 
+    def _measure_speed(self, ip, port, timeout=4.5):
+        """通过指定非 CF 反代 IP 实测 Cloudflare 1MB 文件下载速率 (MB/s)"""
+        try:
+            sock = socket.create_connection((ip, port), timeout=3.0)
+            sock.settimeout(timeout)
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            ssock = ctx.wrap_socket(sock, server_hostname="speed.cloudflare.com")
+            ssock.settimeout(timeout)
+            req = (
+                "GET /__down?bytes=1048576 HTTP/1.1\r\n"
+                "Host: speed.cloudflare.com\r\n"
+                "User-Agent: CF-Pulse/3.0\r\n"
+                "Connection: close\r\n\r\n"
+            ).encode("ascii")
+            ssock.sendall(req)
+
+            header_buf = b""
+            body_bytes = 0
+            t_start = None
+            while True:
+                chunk = ssock.recv(32768)
+                if not chunk:
+                    break
+                if t_start is None:
+                    header_buf += chunk
+                    idx = header_buf.find(b"\r\n\r\n")
+                    if idx != -1:
+                        if b"200 " not in header_buf[:idx].split(b"\r\n")[0]:
+                            ssock.close()
+                            return 0.0
+                        t_start = time.time()
+                        body_bytes = len(header_buf) - (idx + 4)
+                else:
+                    body_bytes += len(chunk)
+                    if time.time() - t_start > 3.5:
+                        break
+            ssock.close()
+            if t_start and body_bytes > 8192:
+                elapsed = max(time.time() - t_start, 0.05)
+                return round((body_bytes / 1048576.0) / elapsed, 2)
+        except Exception:
+            pass
+        return 0.0
+
     def _worker(self, params):
         try:
             target_port = int(params.get("port", 443))
-            threads = int(params.get("threads", 35))
-            sample_count = int(params.get("sample_count", 30))
+            threads = int(params.get("threads", 40))
+            sample_count = int(params.get("sample_count", 60))
             region = params.get("region", "ALL").strip()
-            custom_sources = params.get("custom_sources", "").strip()
+            # 兼容前端 custom_ips 与旧版 custom_sources 字段
+            custom_sources = (params.get("custom_ips") or params.get("custom_sources") or "").strip()
             limit_count = int(params.get("limit_count", 10))
+            do_speed_test = params.get("speed_test", True)
+
+            sys_proxy = get_system_proxy_url()
+            if sys_proxy:
+                self.add_log(f"[⚠️ 提示] 检测到本机正开启系统代理 ({sys_proxy})，当前 TCP/TLS 直连探针不受 HTTP 代理影响，但透明代理仍可能影响延迟。")
+
+            target_countries, target_colos = parse_region_targets(region)
 
             candidates = []
             if custom_sources:
                 for line in custom_sources.splitlines():
                     item = line.strip()
-                    if not item:
+                    if not item or item.startswith("#"):
                         continue
-                    if ":" in item:
-                        parts = item.split(":")
-                        candidates.append({"ip": parts[0].strip(), "port": int(parts[1].strip())})
+                    item = item.split("#", 1)[0].strip()
+                    if ":" in item and not item.startswith("["):
+                        parts = item.rsplit(":", 1)
+                        p_val = int(parts[1].strip()) if parts[1].strip().isdigit() else (target_port or 443)
+                        candidates.append({"ip": parts[0].strip(), "port": p_val})
                     else:
-                        candidates.append({"ip": item, "port": target_port})
+                        candidates.append({"ip": item, "port": target_port or 443})
             else:
-                if not self.cached_sources:
-                    self.fetch_sources()
-                port_candidates = [c for c in self.cached_sources if c.get("port", 443) == target_port]
-                if not port_candidates:
-                    port_candidates = [{"ip": c["ip"], "port": target_port} for c in self.cached_sources]
-                random.shuffle(port_candidates)
-                candidates = port_candidates[:sample_count]
+                pool = self.get_candidates_for_region(region, port=target_port, logger=self.add_log)
+                random.shuffle(pool)
+                candidates = pool[:sample_count]
 
-            self.add_log(f"[*] 抽取目标: {len(candidates)} 个候选节点 | 并发: {threads} | 端口: {target_port} | 目标机房: {region}")
-            self.add_log("[*] 开始执行 Cloudflare TLS 探针与握手测速...\n")
+            if not candidates:
+                self.add_log("\n[!] 目标条件下没有可用候选节点，请尝试点击「同步云端最新反代库」或切换端口为「全部端口」。")
+                return
+
+            port_label = "全部端口" if target_port == 0 else str(target_port)
+            self.add_log(f"[*] 预筛完成，本轮探测: {len(candidates)} 个纯非 CF 候选节点 | 并发: {threads} | 端口: {port_label} | 地区: {region}")
+            self.add_log("[*] 阶段 1/2: 并发执行 Cloudflare TLS 握手与真实归属校验...\n")
 
             valid_nodes = []
             tested_count = 0
@@ -571,11 +830,13 @@ class ProxyIPTaskManager:
                 if self.stop_requested:
                     return None
                 ip = cand["ip"]
-                port = cand.get("port", target_port)
+                if is_cf_official_ip(ip):
+                    return None
+                port = int(cand.get("port") or (target_port if target_port > 0 else 443))
                 try:
                     t0 = time.time()
-                    sock = socket.create_connection((ip, port), timeout=3.5)
-                    sock.settimeout(3.5)
+                    sock = socket.create_connection((ip, port), timeout=3.0)
+                    sock.settimeout(3.0)
                     tcp_ms = round((time.time() - t0) * 1000, 1)
 
                     ctx = ssl.create_default_context()
@@ -584,30 +845,35 @@ class ProxyIPTaskManager:
 
                     t1 = time.time()
                     ssock = ctx.wrap_socket(sock, server_hostname="speed.cloudflare.com")
-                    ssock.settimeout(3.5)
+                    ssock.settimeout(3.0)
                     tls_ms = round((time.time() - t1) * 1000, 1)
 
-                    ssock.sendall(b"GET /cdn-cgi/trace HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: CFST/2.0\r\nConnection: close\r\n\r\n")
+                    ssock.sendall(b"GET /cdn-cgi/trace HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: CF-Pulse/3.0\r\nConnection: close\r\n\r\n")
                     resp = ssock.recv(2048).decode("utf-8", errors="ignore")
                     ssock.close()
 
-                    colo = cand.get("colo", "N/A")
-                    loc = cand.get("loc", "N/A")
+                    if "200 " not in resp.splitlines()[0] if resp else True:
+                        return None
+
+                    colo = ""
+                    trace_loc = ""
                     for line in resp.splitlines():
                         if line.startswith("colo="):
-                            colo = line.split("=")[1].strip()
+                            colo = line.split("=", 1)[1].strip().upper()
                         elif line.startswith("loc="):
-                            loc = line.split("=")[1].strip()
+                            trace_loc = line.split("=", 1)[1].strip().upper()
 
-                    if "cloudflare" in resp.lower() or colo != "N/A":
+                    if colo:
+                        inferred_cc = COLO_TO_COUNTRY.get(colo) or cand.get("loc") or trace_loc or "N/A"
                         return {
                             "ip": ip,
                             "port": port,
                             "colo": colo,
-                            "loc": loc,
+                            "loc": inferred_cc,
                             "tcp_delay": tcp_ms,
                             "tls_delay": tls_ms,
                             "total_delay": round(tcp_ms + tls_ms, 1),
+                            "speed_mbps": 0.0,
                             "valid": True
                         }
                 except Exception:
@@ -622,21 +888,42 @@ class ProxyIPTaskManager:
                     tested_count += 1
                     res = fut.result()
                     if res:
-                        if region != "ALL":
-                            target_colos = [c.strip() for c in region.split(",") if c.strip()]
-                            if res["colo"] not in target_colos:
+                        # 严格核验真实返回的机房或国家码是否符合目标地区（自定义手填模式除外）
+                        if not custom_sources and (target_countries or target_colos):
+                            colo_match = res["colo"] in target_colos
+                            cc_match = res["loc"] in target_countries
+                            if not (colo_match or cc_match):
                                 continue
                         valid_nodes.append(res)
-                        self.add_log(f"[✓] 发现有效反代: {res['ip']}:{res['port']} | 机房: {res['colo']} ({res['loc']}) | TCP: {res['tcp_delay']}ms | TLS: {res['tls_delay']}ms | 综合: {res['total_delay']}ms")
+                        self.add_log(f"[✓] 存活非 CF 反代: {res['ip']}:{res['port']} | 机房: {res['colo']} ({res['loc']}) | TCP: {res['tcp_delay']}ms | TLS: {res['tls_delay']}ms")
 
             if self.stop_requested:
                 self.add_log("\n[系统提示] 探测任务已被手动停止。")
+                return
+
+            valid_nodes.sort(key=lambda x: x["total_delay"])
+
+            # 阶段 2: 对延迟最快的候选做真实下载速率测速
+            if do_speed_test and valid_nodes:
+                top_for_speed = valid_nodes[:min(len(valid_nodes), max(limit_count * 2, 12))]
+                self.add_log(f"\n[*] 阶段 2/2: 正在对延迟排名前 {len(top_for_speed)} 个存活反代执行真实下载测速 (1MB)...")
+                with concurrent.futures.ThreadPoolExecutor(max_workers=6) as sp_exec:
+                    fut_map = {sp_exec.submit(self._measure_speed, n["ip"], n["port"]): n for n in top_for_speed}
+                    for fut in concurrent.futures.as_completed(fut_map):
+                        if self.stop_requested:
+                            break
+                        node = fut_map[fut]
+                        sp = fut.result()
+                        node["speed_mbps"] = sp
+                        self.add_log(f"    ⚡ {node['ip']}:{node['port']} ({node['colo']}) -> 实测下载: {sp:.2f} MB/s | 延迟: {node['total_delay']}ms")
+                top_for_speed.sort(key=lambda x: (0 if x["speed_mbps"] > 0 else 1, -x["speed_mbps"], x["total_delay"]))
+                final_results = top_for_speed[:limit_count]
             else:
-                valid_nodes.sort(key=lambda x: x["total_delay"])
                 final_results = valid_nodes[:limit_count]
-                with self.lock:
-                    self.results = final_results
-                self.add_log(f"\n[✓] 探测完毕！已从 {tested_count} 个候选节点中成功挑选出 {len(final_results)} 个最佳 ProxyIP。")
+
+            with self.lock:
+                self.results = final_results
+            self.add_log(f"\n[✓] 探测完毕！从 {tested_count} 个非 CF 候选节点中精选出 {len(final_results)} 个最佳反代节点。")
 
         except Exception as e:
             self.add_log(f"\n[错误] 运行异常: {str(e)}")

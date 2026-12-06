@@ -163,6 +163,13 @@
                 </div>
               </button>
 
+              <button type="button" onclick="selectRegion('ICN,KR', this)" class="region-btn px-3 py-2 text-xs font-medium rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center justify-between text-left transition">
+                <div>
+                  <div class="font-semibold">🇰🇷 韩国</div>
+                  <div class="text-[10px] text-slate-400">ICN 首尔机房</div>
+                </div>
+              </button>
+
               <button type="button" onclick="selectRegion('FRA,LHR,AMS', this)" class="region-btn px-3 py-2 text-xs font-medium rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center justify-between text-left transition">
                 <div>
                   <div class="font-semibold">🇪🇺 欧洲全境</div>
@@ -178,9 +185,25 @@
               </button>
             </div>
 
-            <!-- 自定义输入 -->
-            <div class="pt-1">
-              <input type="text" id="custom-region" value="SJC,LAX,SFO,SEA" placeholder="自定义机场三字码 (英文逗号隔开，如 SJC,LAX)" class="w-full text-xs mono px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 text-slate-700 bg-slate-50/50">
+            <!-- 自定义输入与 IP 库模式切换 -->
+            <div class="pt-1 space-y-2">
+              <input type="text" id="custom-region" value="SJC,LAX,SFO,SEA" placeholder="自定义机场三字码或两位国家码 (如 JP、NRT,KIX、HK)" class="w-full text-xs mono px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 text-slate-700 bg-slate-50/50">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label class="cursor-pointer flex items-center space-x-2 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs">
+                  <input type="radio" name="cdn-source-mode" value="official" checked class="text-amber-500 focus:ring-amber-500">
+                  <div>
+                    <div class="font-semibold text-slate-800">☁️ CF 官方边缘 IP 库</div>
+                    <div class="text-[10px] text-slate-400">常规高速，路由归属由运营商决定</div>
+                  </div>
+                </label>
+                <label class="cursor-pointer flex items-center space-x-2 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50/50 hover:bg-emerald-50 text-xs">
+                  <input type="radio" name="cdn-source-mode" value="proxy_pool" class="text-emerald-600 focus:ring-emerald-500">
+                  <div>
+                    <div class="font-semibold text-emerald-800">🚀 非 CF 第三方地区反代库</div>
+                    <div class="text-[10px] text-emerald-600">指哪打哪：测日本/香港/新加坡/韩国必出！</div>
+                  </div>
+                </label>
+              </div>
             </div>
           </div>
 
@@ -385,9 +408,9 @@
             复制 IP:端口
           </button>
 
-          <!-- 进阶：复制 IP:Port#备注 -->
-          <button onclick="copyFormat('remark')" title="复制为 104.16.1.1:443#美西SJC-168ms 格式" class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition active:scale-95">
-            带机房备注
+          <!-- 进阶：复制 edgetunnel ADD.txt 格式 -->
+          <button onclick="copyFormat('remark')" title="直接复制为 edgetunnel 后台 ADD.txt 格式，粘贴即用" class="px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold transition active:scale-95">
+            ⚡ 复制 edgetunnel 格式
           </button>
 
           <!-- 导出文件 -->
@@ -541,13 +564,19 @@
             
             <!-- 目标机房 -->
             <div class="space-y-1.5">
-              <label class="text-xs font-semibold text-slate-700">期望 CF 机房 (Colo)</label>
+              <label class="text-xs font-semibold text-slate-700">目标地区 / 机房 (精准直拉)</label>
               <select id="proxyip-region" class="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 bg-white focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none">
-                <option value="ALL">🌐 全球所有机房 (不限)</option>
+                <option value="ALL">🌐 全球所有地区 (不限)</option>
+                <option value="JP" selected>🇯🇵 日本专属 (JP / 东京·大阪)</option>
+                <option value="HK">🇭🇰 香港专属 (HK / HKG)</option>
+                <option value="SG">🇸🇬 新加坡专属 (SG / SIN)</option>
+                <option value="KR">🇰🇷 韩国专属 (KR / ICN)</option>
+                <option value="TW">🇹🇼 台湾专属 (TW / TPE)</option>
                 <option value="SJC,LAX,SFO,SEA">🇺🇸 美西机房 (SJC/LAX/SFO/SEA)</option>
-                <option value="HKG,TPE,NRT,SIN">🌏 亚太机房 (HKG/TPE/NRT/SIN)</option>
-                <option value="YYZ,YVR,YUL">🇨🇦 加拿大机房 (YYZ/YVR/YUL)</option>
-                <option value="FRA,LHR,AMS">🇪🇺 欧洲机房 (FRA/LHR/AMS)</option>
+                <option value="US">🇺🇸 美国全境 (US)</option>
+                <option value="JP,HK,SG,KR,TW">🌏 亚太热门 (日/港/新/韩/台)</option>
+                <option value="CA">🇨🇦 加拿大机房 (CA)</option>
+                <option value="DE,GB,NL,FR">🇪🇺 欧洲机房 (德/英/荷/法)</option>
               </select>
             </div>
 
@@ -556,6 +585,7 @@
               <label class="text-xs font-semibold text-slate-700">反代端口 (TLS Port)</label>
               <select id="proxyip-port" class="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 bg-white focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none mono">
                 <option value="443" selected>443 (标准 HTTPS)</option>
+                <option value="0">全部 TLS 端口 (数量最多)</option>
                 <option value="8443">8443</option>
                 <option value="2053">2053</option>
                 <option value="2083">2083</option>
@@ -593,7 +623,7 @@
         <div class="pt-2 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-slate-100">
           <div class="text-xs text-slate-500 flex items-center space-x-2">
             <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-            <span id="proxyip-source-hint">就绪：已载入 20+ 个内置精选节点</span>
+            <span id="proxyip-source-hint">就绪：开测将自动按所选国家直拉最新非 CF 反代库 (每2小时更新)</span>
           </div>
           <div class="flex items-center space-x-3 w-full sm:w-auto">
             <button type="button" id="btn-proxyip-stop" onclick="stopProxyIPTest()" class="hidden px-4 py-2.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 text-xs font-bold transition">
@@ -633,6 +663,9 @@
             <p class="text-[11px] text-slate-400 mt-0.5">按综合延迟（TCP 建连 + TLS 握手）从低到高升序排列</p>
           </div>
           <div class="flex items-center space-x-2 flex-wrap gap-y-2">
+            <button type="button" onclick="copyProxyList('edgetunnel')" class="px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold transition cursor-pointer">
+              🚀 复制 edgetunnel 优选格式
+            </button>
             <button type="button" onclick="copyProxyList('raw')" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-medium transition cursor-pointer">
               📋 复制 IP:Port
             </button>
@@ -658,12 +691,13 @@
                 <th class="py-2.5 px-3 mono">TCP 建连</th>
                 <th class="py-2.5 px-3 mono">TLS 握手</th>
                 <th class="py-2.5 px-3 mono">综合耗时</th>
+                <th class="py-2.5 px-3 mono">实测下载</th>
                 <th class="py-2.5 px-3 text-right">快捷操作</th>
               </tr>
             </thead>
             <tbody id="proxyip-result-tbody" class="divide-y divide-slate-100">
               <tr>
-                <td colspan="9" class="text-center py-8 text-slate-400">
+                <td colspan="10" class="text-center py-8 text-slate-400">
                   暂无测速数据，请点击上方按钮启动测速
                 </td>
               </tr>
@@ -1045,6 +1079,7 @@
     async function startTest() {
       const region = document.getElementById('custom-region').value.trim();
       const mode = document.querySelector('input[name="speed-mode"]:checked').value;
+      const source_mode = (document.querySelector('input[name="cdn-source-mode"]:checked') || { value: 'official' }).value;
       const sample_count = document.getElementById('sample-count').value;
       const limit_count = document.getElementById('limit-count').value;
       
@@ -1062,6 +1097,7 @@
       const payload = {
         region: region,
         mode: mode,
+        source_mode: source_mode,
         sample_count: parseInt(sample_count),
         limit_count: parseInt(limit_count),
         ip_version: ip_version,
@@ -1076,7 +1112,7 @@
 
       setTestingState(true);
       clearLogs();
-      appendLog(`[启动] 准备测速: 协议栈 [${ip_version.toUpperCase()}], 端口 [${port}], 地区 [${region}], 采样 [${sample_count}个]...`);
+      appendLog(`[启动] 准备测速: 源 [${source_mode === 'proxy_pool' ? '非CF第三方地区反代库' : 'CF官方库'}], 协议栈 [${ip_version.toUpperCase()}], 端口 [${port}], 地区 [${region}], 采样 [${sample_count}个]...`);
 
       try {
         const res = await fetch('/api/start', {
@@ -1296,7 +1332,9 @@
       } else if (type === 'remark') {
         text = cachedResults.map(r => {
           const coloName = COLO_MAP[r.colo]?.name || r.colo;
-          return `${r.ip}:${port}#${coloName}-${r.delay}ms`;
+          const sp = parseFloat(r.speed || 0);
+          const spTag = sp > 0 ? ` ${sp.toFixed(1)}MB/s` : '';
+          return `${r.ip}:${port}#${coloName}[${r.delay}ms${spTag}]`;
         }).join('\n');
       }
 
@@ -1628,11 +1666,11 @@
       badge.innerText = `${cachedProxyResults.length} 个精选`;
 
       if (!cachedProxyResults || cachedProxyResults.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="9" class="py-12 text-center text-slate-400">
+        tbody.innerHTML = `<tr><td colspan="10" class="py-12 text-center text-slate-400">
           <div class="max-w-md mx-auto space-y-2">
             <p class="font-semibold text-slate-600 text-sm">未探测到符合条件的有效 ProxyIP</p>
             <p class="text-xs text-slate-400 leading-relaxed">
-              建议将机房范围设置为【全球所有机房 (不限)】，或点击右上角【同步云端最新反代库】获取更多节点样本。
+              建议将端口改为【全部 TLS 端口】，或点击右上角【同步云端最新反代库】后重试。
             </p>
           </div>
         </td></tr>`;
@@ -1642,10 +1680,15 @@
       tbody.innerHTML = cachedProxyResults.map((item, idx) => {
         const coloInfo = COLO_MAP[item.colo] || { name: item.colo || '未知', flag: '🌐', area: '' };
         const total = parseFloat(item.total_delay || 0);
+        const speed = parseFloat(item.speed_mbps || 0);
 
         let delayColor = 'text-emerald-600 bg-emerald-50 border-emerald-200';
         if (total > 300) delayColor = 'text-amber-600 bg-amber-50 border-amber-200';
         if (total > 500) delayColor = 'text-rose-600 bg-rose-50 border-rose-200';
+
+        const speedHtml = speed > 0
+          ? `<span class="inline-block mono px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold">${speed.toFixed(2)} MB/s</span>`
+          : `<span class="text-slate-400 text-[11px]">--</span>`;
 
         return `
           <tr class="hover:bg-slate-50/80 transition-colors">
@@ -1669,6 +1712,7 @@
                 ${item.total_delay} ms
               </span>
             </td>
+            <td class="py-3 px-3">${speedHtml}</td>
             <td class="py-3 px-3 text-right space-x-1.5">
               <button onclick="copySingleProxy('${item.ip}:${item.port}')" class="px-2 py-1 rounded-lg border border-slate-200 hover:border-emerald-500 hover:text-emerald-600 text-slate-600 text-xs font-medium transition cursor-pointer">
                 复制
@@ -1695,10 +1739,17 @@
         text = cachedProxyResults.map(r => `${r.ip}:${r.port}`).join('\n');
       } else if (format === 'vless') {
         text = cachedProxyResults.map(r => `proxyip=${r.ip}:${r.port}`).join('\n');
+      } else if (format === 'edgetunnel') {
+        text = cachedProxyResults.map(r => {
+          const sp = parseFloat(r.speed_mbps || 0);
+          const spTag = sp > 0 ? ` ${sp.toFixed(1)}MB/s` : '';
+          return `${r.ip}:${r.port}#${r.loc}-${r.colo}[${r.total_delay}ms${spTag}]`;
+        }).join('\n');
       }
 
       navigator.clipboard.writeText(text).then(() => {
-        showToast(`成功复制 ${cachedProxyResults.length} 个 ProxyIP (${format === 'raw' ? 'IP:端口' : 'proxyip参数'})！`);
+        const label = format === 'raw' ? 'IP:端口' : format === 'vless' ? 'proxyip参数' : 'edgetunnel ADD.txt格式';
+        showToast(`成功复制 ${cachedProxyResults.length} 个反代节点 (${label})！`);
       });
     }
 
