@@ -145,17 +145,44 @@ def parse_region_targets(region_str):
                 countries.append(cc)
     return countries, colos
 
+def _is_proxy_alive(proxy_url):
+    """0.25s 快速探测代理端口是否真正在监听，防止关掉代理后撞死端口"""
+    try:
+        u = urlparse(proxy_url)
+        host = u.hostname or "127.0.0.1"
+        port = u.port or 80
+        with socket.create_connection((host, port), timeout=0.25):
+            return True
+    except Exception:
+        return False
+
 def fetch_url_text(url, timeout=12):
-    """带系统代理支持与镜像回退的轻量文本拉取"""
-    urls_to_try = [url]
+    """智能双路拉取：代理活着走代理，关掉代理后强制无视残留环境变量走纯直连+国内镜像"""
+    direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    attempts = []
+
+    live_proxy = get_system_proxy_url()
+    if live_proxy and _is_proxy_alive(live_proxy):
+        proxy_opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": live_proxy, "https": live_proxy})
+        )
+        attempts.append((proxy_opener, url))
+
+    # 纯直连绕过所有环境变量（关掉代理软件后也能稳定拉取）
+    attempts.append((direct_opener, url))
     if url.startswith("https://raw.githubusercontent.com/"):
-        urls_to_try.append("https://ghfast.top/" + url)
+        attempts.append((direct_opener, "https://ghfast.top/" + url))
+        attempts.append((direct_opener, "https://gh-proxy.com/" + url))
+        attempts.append((direct_opener, "https://cdn.jsdelivr.net/gh/" + url[len("https://raw.githubusercontent.com/"):].replace("/main/", "@main/", 1)))
+
     last_err = None
-    for u in urls_to_try:
+    for opener, target_url in attempts:
         try:
-            req = urllib.request.Request(u, headers={"User-Agent": "CF-Pulse/3.0"})
-            with urllib.request.urlopen(req, timeout=timeout) as res:
-                return res.read().decode("utf-8", errors="ignore")
+            req = urllib.request.Request(target_url, headers={"User-Agent": "CF-Pulse/3.0"})
+            with opener.open(req, timeout=timeout) as res:
+                text = res.read().decode("utf-8", errors="ignore")
+                if text and len(text) > 10:
+                    return text
         except Exception as e:
             last_err = e
     raise last_err if last_err else RuntimeError("fetch failed")
@@ -229,19 +256,24 @@ class TaskManager:
             ip_version = params.get("ip_version", "ipv4")
             sample_count = int(params.get("sample_count", 150))
             source_mode = params.get("source_mode", "official").strip()
+            residential_only = bool(params.get("residential_only", False))
+            if residential_only:
+                source_mode = "proxy_pool"
             region = params.get("region", "SJC,LAX,SFO,SEA").strip()
             port = int(params.get("port", 443))
             use_custom_file = False
+            ip_type_map = {}
 
             sys_proxy = get_system_proxy_url()
-            if sys_proxy:
+            if sys_proxy and _is_proxy_alive(sys_proxy):
                 self.add_log(f"[⚠️ 提示] 检测到本机正开启系统代理 ({sys_proxy})，测速结果可能被代理污染，建议测速时直连或放行白名单。")
 
-            # 1. 抽样处理（支持 CF 官方网段 vs 非 CF 第三方地区反代库）
+            # 1. 抽样处理（支持 CF 官方网段 vs 非 CF 第三方地区反代库 / 住宅家宽专属）
             if source_mode == "proxy_pool":
                 target_countries, target_colos = parse_region_targets(region)
-                self.add_log(f"[*] 源模式: 非 CF 第三方反代库 | 目标地区: [{region}] -> 国家 {target_countries or 'ALL'} | 端口: {port}")
-                pool = proxy_task_manager.get_candidates_for_region(region, port=port, logger=self.add_log)
+                mode_tag = "非 CF 住宅家宽库 (RES/MOB)" if residential_only else "非 CF 第三方反代库"
+                self.add_log(f"[*] 源模式: {mode_tag} | 目标地区: [{region}] -> 国家 {target_countries or 'ALL'} | 端口: {port}")
+                pool = proxy_task_manager.get_candidates_for_region(region, port=port, logger=self.add_log, residential_only=residential_only)
                 ips_for_cfst = []
                 seen_ip = set()
                 for item in pool:
@@ -249,8 +281,9 @@ class TaskManager:
                     if ip_val not in seen_ip and ":" not in ip_val:
                         seen_ip.add(ip_val)
                         ips_for_cfst.append(ip_val)
+                        ip_type_map[ip_val] = item.get("ip_type", "UNK")
                 if not ips_for_cfst:
-                    self.add_log("[!] 未拉取到匹配的第三方反代 IP，请检查网络或切换地区后重试。")
+                    self.add_log("[!] 未拉取到匹配的第三方反代/家宽 IP，请检查网络或切换地区后重试。")
                     return
                 if sample_count > 0 and len(ips_for_cfst) > sample_count:
                     random.shuffle(ips_for_cfst)
@@ -258,7 +291,7 @@ class TaskManager:
                 with open(SAMPLED_IP_TXT, "w", encoding="utf-8") as f:
                     f.write("\n".join(ips_for_cfst))
                 use_custom_file = True
-                self.add_log(f"[✓] 已备好 {len(ips_for_cfst)} 个真实非 CF 第三方反代 IP，送入核心引擎测速...")
+                self.add_log(f"[✓] 已备好 {len(ips_for_cfst)} 个{'住宅/蜂窝家宽' if residential_only else '非 CF 第三方反代'} IP，送入核心引擎测速...")
             elif sample_count > 0:
                 proto_name = "IPv6" if ip_version == "ipv6" else "IPv4"
                 self.add_log(f"[*] 协议栈: {proto_name} | 正在随机抽取 {sample_count} 个 CF 官方候选 IP 节点...")
@@ -388,6 +421,9 @@ class TaskManager:
             # 解析结果并严格截取前 limit 个
             if os.path.exists(RESULT_CSV):
                 parsed = self._parse_csv(RESULT_CSV, limit=limit, port=port)
+                for item in parsed:
+                    if item["ip"] in ip_type_map:
+                        item["ip_type"] = ip_type_map[item["ip"]]
                 with self.lock:
                     self.results = parsed
                 self.add_log(f"\n[✓] 测速完成！已挑选出排名前 {len(parsed)} 个最佳节点（内存呈现，支持一键多格式复制）。")
@@ -580,12 +616,20 @@ class ProxyIPTaskManager:
             if m:
                 loc = m.group(1)
                 server_cc = m.group(2) if m.group(2) != "ALL" else loc
+            ip_type = "UNK"
+            if "-RES-" in remark:
+                ip_type = "RES"
+            elif "-MOB-" in remark:
+                ip_type = "MOB"
+            elif "-DC-" in remark:
+                ip_type = "DC"
             items.append({
                 "ip": ip_val,
                 "port": port_val,
                 "colo": "N/A",
                 "loc": loc,
                 "server_cc": server_cc,
+                "ip_type": ip_type,
                 "source": "xiaobei"
             })
         return items
@@ -678,8 +722,8 @@ class ProxyIPTaskManager:
 
         return self.cached_sources
 
-    def get_candidates_for_region(self, region, port=443, logger=None):
-        """先按目标地区精准拉取与预过滤，再按端口筛选，彻底告别盲抽"""
+    def get_candidates_for_region(self, region, port=443, logger=None, residential_only=False):
+        """先按目标地区精准拉取与预过滤，再按家宽类型与端口筛选，彻底告别盲抽"""
         log = logger or self.add_log
         target_countries, target_colos = parse_region_targets(region)
         pool = []
@@ -709,12 +753,19 @@ class ProxyIPTaskManager:
                 seen.add(key)
                 pool.append(it)
 
+        # 2.5 住宅/蜂窝家宽专属过滤
+        if residential_only:
+            res_pool = [c for c in pool if c.get("ip_type") in ("RES", "MOB")]
+            log(f"[🏠 家宽模式] 已过滤普通机房，精准锁定 {len(res_pool)} 个住宅/蜂窝家宽候选 IP (原 {len(pool)} 个)")
+            pool = res_pool
+
         # 3. 按端口筛选（port == 0 表示不限端口，保留节点原生端口）
         if port and int(port) > 0:
             exact = [c for c in pool if int(c.get("port", 443)) == int(port)]
             if exact:
                 return exact
-            log(f"[提示] 目标地区在端口 {port} 精确匹配为 0，自动回退使用候选池中的全部 TLS 端口")
+            if pool:
+                log(f"[提示] 目标地区在端口 {port} 精确匹配为 0，自动回退使用候选池中的全部 TLS 端口")
         return pool
 
     def run_test(self, params):
@@ -790,12 +841,26 @@ class ProxyIPTaskManager:
             custom_sources = (params.get("custom_ips") or params.get("custom_sources") or "").strip()
             limit_count = int(params.get("limit_count", 10))
             do_speed_test = params.get("speed_test", True)
+            residential_only = bool(params.get("residential_only", False))
 
             sys_proxy = get_system_proxy_url()
-            if sys_proxy:
+            if sys_proxy and _is_proxy_alive(sys_proxy):
                 self.add_log(f"[⚠️ 提示] 检测到本机正开启系统代理 ({sys_proxy})，当前 TCP/TLS 直连探针不受 HTTP 代理影响，但透明代理仍可能影响延迟。")
 
             target_countries, target_colos = parse_region_targets(region)
+
+            # 预探测本机真实公网 IP：用于识别并剔除 CF 隐藏自营段（连上后 trace ip=本机IP 的都是假 ProxyIP）
+            my_public_ip = ""
+            try:
+                trace_raw = fetch_url_text("https://speed.cloudflare.com/cdn-cgi/trace", timeout=5)
+                for _ln in trace_raw.splitlines():
+                    if _ln.startswith("ip="):
+                        my_public_ip = _ln.split("=", 1)[1].strip()
+                        break
+            except Exception:
+                pass
+            if my_public_ip:
+                self.add_log(f"[*] 真伪校验就绪: 已锁定本机公网 IP ({my_public_ip})，将自动剔除所有 CF 隐藏直连/透传假反代")
 
             candidates = []
             if custom_sources:
@@ -811,7 +876,7 @@ class ProxyIPTaskManager:
                     else:
                         candidates.append({"ip": item, "port": target_port or 443})
             else:
-                pool = self.get_candidates_for_region(region, port=target_port, logger=self.add_log)
+                pool = self.get_candidates_for_region(region, port=target_port, logger=self.add_log, residential_only=residential_only)
                 random.shuffle(pool)
                 candidates = pool[:sample_count]
 
@@ -857,19 +922,30 @@ class ProxyIPTaskManager:
 
                     colo = ""
                     trace_loc = ""
+                    trace_ip = ""
                     for line in resp.splitlines():
                         if line.startswith("colo="):
                             colo = line.split("=", 1)[1].strip().upper()
                         elif line.startswith("loc="):
                             trace_loc = line.split("=", 1)[1].strip().upper()
+                        elif line.startswith("ip="):
+                            trace_ip = line.split("=", 1)[1].strip()
 
-                    if colo:
+                    # 真 ProxyIP 照妖镜：若 CF 看到的是本机公网 IP 或中国大陆透传，说明它是 CF 隐藏边缘段，绝不能当 ProxyIP！
+                    if my_public_ip and trace_ip and trace_ip == my_public_ip:
+                        return None
+                    if trace_loc == "CN" and trace_ip != ip:
+                        return None
+
+                    if colo and trace_ip:
                         inferred_cc = COLO_TO_COUNTRY.get(colo) or cand.get("loc") or trace_loc or "N/A"
                         return {
                             "ip": ip,
                             "port": port,
                             "colo": colo,
                             "loc": inferred_cc,
+                            "ip_type": cand.get("ip_type", "UNK"),
+                            "exit_ip": trace_ip,
                             "tcp_delay": tcp_ms,
                             "tls_delay": tls_ms,
                             "total_delay": round(tcp_ms + tls_ms, 1),
