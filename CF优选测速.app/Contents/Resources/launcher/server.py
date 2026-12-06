@@ -145,6 +145,105 @@ def parse_region_targets(region_str):
                 countries.append(cc)
     return countries, colos
 
+def detect_my_public_ips():
+    """同时探测本机真实 IPv4 / IPv6（及活跃代理出口 IP），构建防漏网照妖镜集合"""
+    ips = set()
+    # 1. 强制 IPv4 直连探测 Cloudflare 1.1.1.1 拿真实 IPv4
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.settimeout(3.0)
+        sock.connect(("1.1.1.1", 443))
+        ctx = ssl.create_default_context()
+        ssock = ctx.wrap_socket(sock, server_hostname="1.1.1.1")
+        ssock.settimeout(3.0)
+        ssock.sendall(b"GET /cdn-cgi/trace HTTP/1.1\r\nHost: 1.1.1.1\r\nConnection: close\r\n\r\n")
+        raw = ssock.recv(2048).decode("utf-8", errors="ignore")
+        ssock.close()
+        for ln in raw.splitlines():
+            if ln.startswith("ip="):
+                v = ln.split("=", 1)[1].strip()
+                if v:
+                    ips.add(v)
+    except Exception:
+        pass
+
+    # 2. 默认双栈/代理探测（补齐 IPv6 或透明代理/系统代理出口 IP）
+    try:
+        raw = fetch_url_text("https://speed.cloudflare.com/cdn-cgi/trace", timeout=4)
+        for ln in raw.splitlines():
+            if ln.startswith("ip="):
+                v = ln.split("=", 1)[1].strip()
+                if v:
+                    ips.add(v)
+    except Exception:
+        pass
+    return ips
+
+def probe_single_non_cf_ip(ip, port, my_public_ips, timeout=3.0):
+    """单点探测并严格鉴伪：仅放行真正能反代 CF 且绝非 CF 隐藏边缘/透传段的第三方 IP"""
+    if not ip or is_cf_official_ip(ip):
+        return None
+    try:
+        t0 = time.time()
+        sock = socket.create_connection((ip, port), timeout=timeout)
+        sock.settimeout(timeout)
+        tcp_ms = round((time.time() - t0) * 1000, 1)
+
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+
+        t1 = time.time()
+        ssock = ctx.wrap_socket(sock, server_hostname="speed.cloudflare.com")
+        ssock.settimeout(timeout)
+        tls_ms = round((time.time() - t1) * 1000, 1)
+
+        ssock.sendall(b"GET /cdn-cgi/trace HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: CF-Pulse/3.0\r\nConnection: close\r\n\r\n")
+        resp = ssock.recv(2048).decode("utf-8", errors="ignore")
+        ssock.close()
+
+        lines = resp.splitlines()
+        if not lines or "200 " not in lines[0]:
+            return None
+
+        colo = ""
+        trace_loc = ""
+        trace_ip = ""
+        for line in lines:
+            if line.startswith("colo="):
+                colo = line.split("=", 1)[1].strip().upper()
+            elif line.startswith("loc="):
+                trace_loc = line.split("=", 1)[1].strip().upper()
+            elif line.startswith("ip="):
+                trace_ip = line.split("=", 1)[1].strip()
+
+        if not colo or not trace_ip:
+            return None
+
+        # 照妖镜核心铁律：
+        # 1) trace_ip 命中本机 IPv4/IPv6 或代理出口 IP -> CF 隐藏边缘段直连透传，一票否决
+        if trace_ip in my_public_ips:
+            return None
+        # 2) trace_ip 是 CF 官方段 -> 非第三方反代，一票否决
+        if is_cf_official_ip(trace_ip):
+            return None
+        # 3) 返回 loc=CN 且来源 IP 不是目标机器本身 -> 透传了国内宽带 IP，一票否决
+        if trace_loc == "CN" and trace_ip != ip:
+            return None
+
+        return {
+            "ip": ip,
+            "port": port,
+            "colo": colo,
+            "trace_loc": trace_loc,
+            "exit_ip": trace_ip,
+            "tcp_delay": tcp_ms,
+            "tls_delay": tls_ms,
+            "total_delay": round(tcp_ms + tls_ms, 1),
+        }
+    except Exception:
+        return None
+
 def _is_proxy_alive(proxy_url):
     """0.25s 快速探测代理端口是否真正在监听，防止关掉代理后撞死端口"""
     try:
@@ -274,24 +373,50 @@ class TaskManager:
                 mode_tag = "非 CF 住宅家宽库 (RES/MOB)" if residential_only else "非 CF 第三方反代库"
                 self.add_log(f"[*] 源模式: {mode_tag} | 目标地区: [{region}] -> 国家 {target_countries or 'ALL'} | 端口: {port}")
                 pool = proxy_task_manager.get_candidates_for_region(region, port=port, logger=self.add_log, residential_only=residential_only)
-                ips_for_cfst = []
+                raw_candidates = []
                 seen_ip = set()
                 for item in pool:
                     ip_val = item["ip"]
-                    if ip_val not in seen_ip and ":" not in ip_val:
+                    if ip_val not in seen_ip and ":" not in ip_val and not is_cf_official_ip(ip_val):
                         seen_ip.add(ip_val)
-                        ips_for_cfst.append(ip_val)
+                        raw_candidates.append(item)
                         ip_type_map[ip_val] = item.get("ip_type", "UNK")
-                if not ips_for_cfst:
+                if not raw_candidates:
                     self.add_log("[!] 未拉取到匹配的第三方反代/家宽 IP，请检查网络或切换地区后重试。")
                     return
+
+                # 预抽取候选（适当放大 1.5 倍以抵消照妖镜淘汰的隐藏 CF 段和死节点）
+                if sample_count > 0:
+                    random.shuffle(raw_candidates)
+                    probe_batch = raw_candidates[:min(len(raw_candidates), max(sample_count, int(sample_count * 1.5)))]
+                else:
+                    probe_batch = raw_candidates[:300]
+
+                my_public_ips = detect_my_public_ips()
+                self.add_log(f"[*] 真非 CF 照妖镜预洗: 正在并发核验 {len(probe_batch)} 个候选，剔除 CF 隐藏边缘段与假反代 (本机出口: {', '.join(sorted(my_public_ips)) or '自动'})...")
+
+                ips_for_cfst = []
+                fake_cf_dropped = 0
+                with concurrent.futures.ThreadPoolExecutor(max_workers=40) as vexec:
+                    futs = {vexec.submit(probe_single_non_cf_ip, it["ip"], port, my_public_ips, 2.8): it for it in probe_batch}
+                    for fut in concurrent.futures.as_completed(futs):
+                        res = fut.result()
+                        if res:
+                            ips_for_cfst.append(res["ip"])
+                        else:
+                            fake_cf_dropped += 1
+
+                if not ips_for_cfst:
+                    self.add_log(f"[!] 照妖镜预洗完毕：全部 {len(probe_batch)} 个候选均为死节点或 CF 隐藏段，请放大采样数或切换地区/端口重试。")
+                    return
+
                 if sample_count > 0 and len(ips_for_cfst) > sample_count:
-                    random.shuffle(ips_for_cfst)
                     ips_for_cfst = ips_for_cfst[:sample_count]
+
                 with open(SAMPLED_IP_TXT, "w", encoding="utf-8") as f:
                     f.write("\n".join(ips_for_cfst))
                 use_custom_file = True
-                self.add_log(f"[✓] 已备好 {len(ips_for_cfst)} 个{'住宅/蜂窝家宽' if residential_only else '非 CF 第三方反代'} IP，送入核心引擎测速...")
+                self.add_log(f"[✓] 照妖镜预洗完成！已剔除 {fake_cf_dropped} 个死链/隐藏 CF 段，保留 {len(ips_for_cfst)} 个 100% 真非 CF 节点送入测速引擎...")
             elif sample_count > 0:
                 proto_name = "IPv6" if ip_version == "ipv6" else "IPv4"
                 self.add_log(f"[*] 协议栈: {proto_name} | 正在随机抽取 {sample_count} 个 CF 官方候选 IP 节点...")
@@ -849,18 +974,10 @@ class ProxyIPTaskManager:
 
             target_countries, target_colos = parse_region_targets(region)
 
-            # 预探测本机真实公网 IP：用于识别并剔除 CF 隐藏自营段（连上后 trace ip=本机IP 的都是假 ProxyIP）
-            my_public_ip = ""
-            try:
-                trace_raw = fetch_url_text("https://speed.cloudflare.com/cdn-cgi/trace", timeout=5)
-                for _ln in trace_raw.splitlines():
-                    if _ln.startswith("ip="):
-                        my_public_ip = _ln.split("=", 1)[1].strip()
-                        break
-            except Exception:
-                pass
-            if my_public_ip:
-                self.add_log(f"[*] 真伪校验就绪: 已锁定本机公网 IP ({my_public_ip})，将自动剔除所有 CF 隐藏直连/透传假反代")
+            # 双栈预探测本机真实 IPv4 + IPv6（及代理出口）：彻底识别并剔除所有 CF 隐藏边缘段
+            my_public_ips = detect_my_public_ips()
+            if my_public_ips:
+                self.add_log(f"[*] 双栈真伪照妖镜就绪: 已锁定本机出口 ({', '.join(sorted(my_public_ips))})，自动剔除所有 CF 隐藏直连/透传假反代")
 
             candidates = []
             if custom_sources:
@@ -895,66 +1012,24 @@ class ProxyIPTaskManager:
                 if self.stop_requested:
                     return None
                 ip = cand["ip"]
-                if is_cf_official_ip(ip):
-                    return None
                 port = int(cand.get("port") or (target_port if target_port > 0 else 443))
-                try:
-                    t0 = time.time()
-                    sock = socket.create_connection((ip, port), timeout=3.0)
-                    sock.settimeout(3.0)
-                    tcp_ms = round((time.time() - t0) * 1000, 1)
-
-                    ctx = ssl.create_default_context()
-                    ctx.check_hostname = False
-                    ctx.verify_mode = ssl.CERT_NONE
-
-                    t1 = time.time()
-                    ssock = ctx.wrap_socket(sock, server_hostname="speed.cloudflare.com")
-                    ssock.settimeout(3.0)
-                    tls_ms = round((time.time() - t1) * 1000, 1)
-
-                    ssock.sendall(b"GET /cdn-cgi/trace HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: CF-Pulse/3.0\r\nConnection: close\r\n\r\n")
-                    resp = ssock.recv(2048).decode("utf-8", errors="ignore")
-                    ssock.close()
-
-                    if "200 " not in resp.splitlines()[0] if resp else True:
-                        return None
-
-                    colo = ""
-                    trace_loc = ""
-                    trace_ip = ""
-                    for line in resp.splitlines():
-                        if line.startswith("colo="):
-                            colo = line.split("=", 1)[1].strip().upper()
-                        elif line.startswith("loc="):
-                            trace_loc = line.split("=", 1)[1].strip().upper()
-                        elif line.startswith("ip="):
-                            trace_ip = line.split("=", 1)[1].strip()
-
-                    # 真 ProxyIP 照妖镜：若 CF 看到的是本机公网 IP 或中国大陆透传，说明它是 CF 隐藏边缘段，绝不能当 ProxyIP！
-                    if my_public_ip and trace_ip and trace_ip == my_public_ip:
-                        return None
-                    if trace_loc == "CN" and trace_ip != ip:
-                        return None
-
-                    if colo and trace_ip:
-                        inferred_cc = COLO_TO_COUNTRY.get(colo) or cand.get("loc") or trace_loc or "N/A"
-                        return {
-                            "ip": ip,
-                            "port": port,
-                            "colo": colo,
-                            "loc": inferred_cc,
-                            "ip_type": cand.get("ip_type", "UNK"),
-                            "exit_ip": trace_ip,
-                            "tcp_delay": tcp_ms,
-                            "tls_delay": tls_ms,
-                            "total_delay": round(tcp_ms + tls_ms, 1),
-                            "speed_mbps": 0.0,
-                            "valid": True
-                        }
-                except Exception:
-                    pass
-                return None
+                res = probe_single_non_cf_ip(ip, port, my_public_ips, timeout=3.0)
+                if not res:
+                    return None
+                inferred_cc = COLO_TO_COUNTRY.get(res["colo"]) or cand.get("loc") or res["trace_loc"] or "N/A"
+                return {
+                    "ip": ip,
+                    "port": port,
+                    "colo": res["colo"],
+                    "loc": inferred_cc,
+                    "ip_type": cand.get("ip_type", "UNK"),
+                    "exit_ip": res["exit_ip"],
+                    "tcp_delay": res["tcp_delay"],
+                    "tls_delay": res["tls_delay"],
+                    "total_delay": res["total_delay"],
+                    "speed_mbps": 0.0,
+                    "valid": True
+                }
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=threads) as executor:
                 futures = [executor.submit(probe, c) for c in candidates]
@@ -1011,9 +1086,9 @@ class ProxyIPTaskManager:
 proxy_task_manager = ProxyIPTaskManager()
 
 def get_system_proxy_url():
-    """自动嗅探系统代理或本地代理端口 (Clash/v2ray)，确保体检探针秒级直达"""
+    """自动嗅探系统代理或常见本地代理端口 (Throne/Clash/v2ray)，仅返回真正存活的代理"""
     env_p = os.environ.get("http_proxy") or os.environ.get("HTTP_PROXY") or os.environ.get("all_proxy") or os.environ.get("ALL_PROXY")
-    if env_p:
+    if env_p and _is_proxy_alive(env_p):
         return env_p
     try:
         out = subprocess.check_output(['scutil', '--proxy'], text=True, timeout=1.2)
@@ -1021,44 +1096,88 @@ def get_system_proxy_url():
         http_host = re.search(r'HTTPProxy\s*:\s*(\S+)', out)
         http_port = re.search(r'HTTPPort\s*:\s*(\d+)', out)
         if http_en and http_host and http_port:
-            return f"http://{http_host.group(1)}:{http_port.group(1)}"
+            cand = f"http://{http_host.group(1)}:{http_port.group(1)}"
+            if _is_proxy_alive(cand):
+                return cand
         socks_en = re.search(r'SOCKSEnable\s*:\s*1', out)
         socks_host = re.search(r'SOCKSProxy\s*:\s*(\S+)', out)
         socks_port = re.search(r'SOCKSPort\s*:\s*(\d+)', out)
         if socks_en and socks_host and socks_port:
-            return f"socks5://{socks_host.group(1)}:{socks_port.group(1)}"
+            cand = f"socks5://{socks_host.group(1)}:{socks_port.group(1)}"
+            if _is_proxy_alive(cand):
+                return cand
     except Exception:
         pass
-    for port in [10808, 7890, 7897, 8001]:
+    for port in [2080, 10808, 10809, 7890, 7897, 20170, 20171, 8001]:
         try:
-            s = socket.create_connection(("127.0.0.1", port), timeout=0.1)
+            s = socket.create_connection(("127.0.0.1", port), timeout=0.12)
             s.close()
             return f"http://127.0.0.1:{port}"
         except Exception:
             continue
     return None
 
+def _is_valid_ip_str(val):
+    try:
+        ipaddress.ip_address(val.strip())
+        return True
+    except Exception:
+        return False
+
 def fetch_non_cf_info():
-    """多源并发竞速探测 Worker 原生出站 IP，自动走代理，0.2s 极速捕获"""
+    """多源并发竞速探测【纯非 CF 网站出站 IP】，自动校验响应头严格排除任何套 CF 的测 IP 站"""
     proxy_url = get_system_proxy_url()
-    proxy_args = ["-x", proxy_url] if proxy_url else []
+    proxy_args = ["-x", proxy_url] if proxy_url else ["--noproxy", "*"]
+    # 全部经过实测：100% 非 Cloudflare 托管（AWS / Google Cloud / 自有独立机房）
     endpoints = [
-        "http://ip-api.com/json",
-        "https://api.ipify.org?format=json",
-        "https://ipinfo.io/json",
-        "https://api.myip.com"
+        ("checkip.amazonaws.com", "https://checkip.amazonaws.com", "text"),
+        ("ipinfo.io", "https://ipinfo.io/json", "json"),
+        ("ip-api.com", "http://ip-api.com/json?fields=status,query,country,countryCode,regionName,city,timezone,isp,org,as,mobile,proxy,hosting", "json"),
+        ("ifconfig.me", "https://ifconfig.me/ip", "text"),
     ]
-    def probe_one(u):
-        cmd = ["curl", "-s", "-m", "5"] + proxy_args + [u]
+
+    def probe_one(item):
+        name, u, fmt = item
+        t0 = time.time()
+        cmd = ["curl", "-sS", "-i", "-4", "-m", "5"] + proxy_args + [u]
         res = subprocess.run(cmd, capture_output=True, text=True)
-        if res.returncode == 0 and res.stdout.strip().startswith("{"):
+        elapsed_ms = round((time.time() - t0) * 1000)
+        if res.returncode != 0:
+            return None
+        normalized = res.stdout.replace("\r\n", "\n")
+        if "\n\n" not in normalized:
+            return None
+        # 分离最后一个 HTTP 响应头与正文（兼容代理 CONNECT 200 头）
+        parts = normalized.split("\n\n")
+        if len(parts) < 2:
+            return None
+        headers_raw = parts[-2].lower()
+        body = parts[-1].strip()
+        # 严格防卧底：若任何测 IP 站点套上了 Cloudflare，直接拒收
+        if "cf-ray:" in headers_raw or "server: cloudflare" in headers_raw:
+            return None
+
+        if fmt == "json" and body.startswith("{"):
             try:
-                d = json.loads(res.stdout)
-                if "query" in d and "ip" not in d:
-                    d["ip"] = d["query"]
-                return d
+                d = json.loads(body)
+                ip_val = (d.get("ip") or d.get("query") or "").strip()
+                if _is_valid_ip_str(ip_val):
+                    d["ip"] = ip_val
+                    d["probe_source"] = name
+                    d["latency_ms"] = elapsed_ms
+                    d["via_proxy"] = proxy_url or "直连/透明代理"
+                    return d
             except Exception:
-                pass
+                return None
+        elif fmt == "text":
+            ip_val = body.splitlines()[0].strip() if body else ""
+            if _is_valid_ip_str(ip_val):
+                return {
+                    "ip": ip_val,
+                    "probe_source": name,
+                    "latency_ms": elapsed_ms,
+                    "via_proxy": proxy_url or "直连/透明代理"
+                }
         return None
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
@@ -1070,27 +1189,34 @@ def fetch_non_cf_info():
                     return res
             except Exception:
                 pass
-    return {"error": "Failed to fetch non-cf ip"}
+    return {"error": "纯非 CF 测 IP 接口全部超时或不可达"}
 
 def fetch_cf_trace_info():
-    """多源并发竞速探测 Cloudflare ProxyIP 出站信息，自动走代理，0.2s 极速捕获"""
+    """多源并发竞速探测【Cloudflare 网站出站 IP (ProxyIP 出口)】，返回机房/协议/耗时"""
     proxy_url = get_system_proxy_url()
-    proxy_args = ["-x", proxy_url] if proxy_url else []
+    proxy_args = ["-x", proxy_url] if proxy_url else ["--noproxy", "*"]
     endpoints = [
-        "https://www.cloudflare.com/cdn-cgi/trace",
-        "https://1.1.1.1/cdn-cgi/trace",
-        "https://cloudflare-dns.com/cdn-cgi/trace"
+        ("www.cloudflare.com", "https://www.cloudflare.com/cdn-cgi/trace"),
+        ("1.1.1.1", "https://1.1.1.1/cdn-cgi/trace"),
+        ("cloudflare-dns.com", "https://cloudflare-dns.com/cdn-cgi/trace")
     ]
-    def probe_one(u):
-        cmd = ["curl", "-s", "-m", "5"] + proxy_args + [u]
+    def probe_one(item):
+        name, u = item
+        t0 = time.time()
+        cmd = ["curl", "-sS", "-m", "5"] + proxy_args + [u]
         res = subprocess.run(cmd, capture_output=True, text=True)
+        elapsed_ms = round((time.time() - t0) * 1000)
         if res.returncode == 0 and "ip=" in res.stdout:
             lines = {}
             for line in res.stdout.splitlines():
                 if "=" in line:
                     k, v = line.split("=", 1)
                     lines[k.strip()] = v.strip()
-            return lines
+            if lines.get("ip"):
+                lines["probe_source"] = name
+                lines["latency_ms"] = elapsed_ms
+                lines["via_proxy"] = proxy_url or "直连/透明代理"
+                return lines
         return None
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
@@ -1102,83 +1228,155 @@ def fetch_cf_trace_info():
                     return res
             except Exception:
                 pass
-    return {"error": "Failed to fetch cf_trace"}
+    return {"error": "Cloudflare 站点出站探测失败（ProxyIP 可能未生效或已失效）"}
 
 def get_ip_intel(ip_str):
     if not ip_str:
         return {"error": "Missing IP"}
+    proxy_url = get_system_proxy_url()
+    proxy_args = ["-x", proxy_url] if proxy_url else ["--noproxy", "*"]
+    ip_ver = "IPv6" if ":" in ip_str else "IPv4"
+    cf_official = is_cf_official_ip(ip_str)
+
     intel = {
         "ip": ip_str,
-        "country": "未知",
+        "ip_version": ip_ver,
+        "country": "",
         "country_code": "",
-        "city": "未知",
+        "city": "",
         "region": "",
-        "isp": "未知",
+        "timezone": "",
+        "isp": "",
+        "org": "",
         "asn": "",
         "is_datacenter": False,
+        "is_mobile": False,
         "is_proxy": False,
         "is_vpn": False,
         "is_tor": False,
-        "risk_score": 0,
-        "risk_level": "极低风险",
-        "risk_color": "emerald"
+        "is_cf_official": cf_official,
+        "ip_category": "",
+        "risk_score": None,
+        "risk_level": "暂未获取到风控数据",
+        "risk_color": "slate",
+        "intel_sources": []
     }
-    try:
-        res = subprocess.run(["curl", "-s", "-m", "3", f"https://api.ipquery.io/{ip_str}"], capture_output=True, text=True)
-        if res.returncode == 0 and res.stdout.strip().startswith("{"):
-            d = json.loads(res.stdout)
-            loc = d.get("location", {})
-            isp = d.get("isp", {})
-            risk = d.get("risk", {})
-            if loc.get("country"):
-                intel["country"] = loc.get("country", "")
-                intel["country_code"] = loc.get("country_code", "")
-                intel["city"] = loc.get("city", "")
-                intel["region"] = loc.get("state", "")
-                intel["isp"] = isp.get("isp", "") or isp.get("org", "")
-                intel["asn"] = isp.get("asn", "")
-                intel["is_datacenter"] = risk.get("is_datacenter", False)
-                intel["is_proxy"] = risk.get("is_proxy", False)
-                intel["is_vpn"] = risk.get("is_vpn", False)
-                intel["is_tor"] = risk.get("is_tor", False)
-                intel["risk_score"] = risk.get("risk_score", 0)
-    except Exception:
-        pass
 
-    if not intel["country"] or intel["country"] == "未知":
+    def query_ipquery():
         try:
-            res = subprocess.run(["curl", "-s", "-m", "3", f"http://ip-api.com/json/{ip_str}?fields=status,country,countryCode,regionName,city,isp,as,mobile,proxy,hosting"], capture_output=True, text=True)
+            cmd = ["curl", "-sS", "-m", "4"] + proxy_args + [f"https://api.ipquery.io/{ip_str}"]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            if res.returncode == 0 and res.stdout.strip().startswith("{"):
+                return json.loads(res.stdout)
+        except Exception:
+            pass
+        return None
+
+    def query_ipapi():
+        try:
+            cmd = ["curl", "-sS", "-m", "4"] + proxy_args + [
+                f"http://ip-api.com/json/{ip_str}?fields=status,country,countryCode,regionName,city,timezone,isp,org,as,asname,mobile,proxy,hosting"
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
             if res.returncode == 0 and res.stdout.strip().startswith("{"):
                 d = json.loads(res.stdout)
                 if d.get("status") == "success":
-                    intel["country"] = d.get("country", "")
-                    intel["country_code"] = d.get("countryCode", "")
-                    intel["city"] = d.get("city", "")
-                    intel["region"] = d.get("regionName", "")
-                    intel["isp"] = d.get("isp", "")
-                    intel["asn"] = d.get("as", "")
-                    intel["is_datacenter"] = d.get("hosting", False)
-                    intel["is_proxy"] = d.get("proxy", False)
-                    if d.get("proxy"):
-                        intel["risk_score"] = max(intel["risk_score"], 45)
-                    if d.get("hosting"):
-                        intel["risk_score"] = max(intel["risk_score"], 15)
+                    return d
         except Exception:
             pass
+        return None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+        f1 = ex.submit(query_ipquery)
+        f2 = ex.submit(query_ipapi)
+        d1 = f1.result()
+        d2 = f2.result()
+
+    # 融合 ip-api.com（地理/时区/ISP/移动/机房最全）
+    if d2:
+        intel["intel_sources"].append("ip-api")
+        intel["country"] = d2.get("country", "")
+        intel["country_code"] = d2.get("countryCode", "")
+        intel["region"] = d2.get("regionName", "")
+        intel["city"] = d2.get("city", "")
+        intel["timezone"] = d2.get("timezone", "")
+        intel["isp"] = d2.get("isp", "")
+        intel["org"] = d2.get("org", "") or d2.get("asname", "")
+        intel["asn"] = d2.get("as", "").split(" ")[0] if d2.get("as") else ""
+        intel["is_datacenter"] = bool(d2.get("hosting", False))
+        intel["is_mobile"] = bool(d2.get("mobile", False))
+        intel["is_proxy"] = bool(d2.get("proxy", False))
+
+    # 融合 ipquery.io（风控欺诈分 / VPN / Tor 最准）
+    if d1:
+        intel["intel_sources"].append("ipquery")
+        loc = d1.get("location", {}) or {}
+        isp_d = d1.get("isp", {}) or {}
+        risk = d1.get("risk", {}) or {}
+        if not intel["country"] and loc.get("country"):
+            intel["country"] = loc.get("country", "")
+            intel["country_code"] = loc.get("country_code", "")
+            intel["region"] = loc.get("state", "")
+            intel["city"] = loc.get("city", "")
+        if not intel["timezone"] and loc.get("timezone"):
+            intel["timezone"] = loc.get("timezone", "")
+        if not intel["isp"]:
+            intel["isp"] = isp_d.get("isp", "") or isp_d.get("org", "")
+        if not intel["org"] and isp_d.get("org"):
+            intel["org"] = isp_d.get("org", "")
+        if not intel["asn"] and isp_d.get("asn"):
+            intel["asn"] = str(isp_d.get("asn"))
+        intel["is_datacenter"] = intel["is_datacenter"] or bool(risk.get("is_datacenter", False))
+        intel["is_mobile"] = intel["is_mobile"] or bool(risk.get("is_mobile", False))
+        intel["is_proxy"] = intel["is_proxy"] or bool(risk.get("is_proxy", False))
+        intel["is_vpn"] = bool(risk.get("is_vpn", False))
+        intel["is_tor"] = bool(risk.get("is_tor", False))
+        if risk.get("risk_score") is not None:
+            intel["risk_score"] = int(risk.get("risk_score"))
+
+    # 兜底推算风控分（仅在 ipquery 无返回但 ip-api 有返回时）
+    if intel["risk_score"] is None and d2:
+        calc = 5
+        if intel["is_datacenter"]:
+            calc += 20
+        if intel["is_proxy"]:
+            calc += 35
+        if intel["is_vpn"]:
+            calc += 25
+        if intel["is_tor"]:
+            calc += 40
+        intel["risk_score"] = min(100, calc)
+
+    # 识别 CF 归属（包括非公开 CIDR 但 ISP 明确为 Cloudflare）
+    isp_org_lower = f"{intel['isp']} {intel['org']} {intel['asn']}".lower()
+    if "cloudflare" in isp_org_lower or intel["asn"] in ("AS13335", "13335", "AS209242", "209242"):
+        intel["is_cf_official"] = True
+
+    if intel["is_cf_official"]:
+        intel["ip_category"] = "☁️ Cloudflare 机房"
+    elif intel["is_mobile"]:
+        intel["ip_category"] = "📱 移动蜂窝宽带 (Mobile)"
+    elif intel["is_datacenter"]:
+        intel["ip_category"] = "🏢 商业数据中心 (IDC 机房)"
+    elif intel["intel_sources"]:
+        intel["ip_category"] = "🏠 住宅家庭宽带 (Residential)"
+    else:
+        intel["ip_category"] = "未知网络类型"
 
     score = intel["risk_score"]
-    if score <= 15:
-        intel["risk_level"] = "极低风险 (极度纯净)"
-        intel["risk_color"] = "emerald"
-    elif score <= 40:
-        intel["risk_level"] = "低风险 (正常使用)"
-        intel["risk_color"] = "teal"
-    elif score <= 70:
-        intel["risk_level"] = "中度风险 (机房/代理)"
-        intel["risk_color"] = "amber"
-    else:
-        intel["risk_level"] = "高风险 (黑名单/爬虫)"
-        intel["risk_color"] = "rose"
+    if score is not None:
+        if score <= 15:
+            intel["risk_level"] = "极低风险 (极度纯净)"
+            intel["risk_color"] = "emerald"
+        elif score <= 40:
+            intel["risk_level"] = "低风险 (正常可用)"
+            intel["risk_color"] = "teal"
+        elif score <= 70:
+            intel["risk_level"] = "中度风险 (机房/代理标记)"
+            intel["risk_color"] = "amber"
+        else:
+            intel["risk_level"] = "高风险 (易弹验证码/风控)"
+            intel["risk_color"] = "rose"
 
     return intel
 

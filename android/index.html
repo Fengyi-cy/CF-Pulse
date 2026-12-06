@@ -734,7 +734,7 @@
           </div>
           <h2 class="text-base font-bold text-white tracking-tight">CF 节点双出站与 IP 质量深度体检</h2>
           <p class="text-xs text-slate-300 max-w-2xl leading-relaxed">
-            专为 CF 节点打造：一键并发探测【非 CF 网站出站 (Worker 默认出口)】与【CF 网站出站 (ProxyIP 反代出口)】，深度评估 IP 纯净度、欺诈分与解锁能力。
+            专为 CF 节点打造：左边走【100% 纯非 CF 独立探针 (AWS/Google Cloud)】测普通网站出站，右边走【Cloudflare 官方 Trace】测 ProxyIP 反代出站，自动排除套 CF 的测 IP 站，绝不串台！
           </p>
         </div>
 
@@ -776,15 +776,15 @@
         <!-- 拓扑示意图小标签 -->
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
           <div class="p-2.5 rounded-xl border border-slate-100 bg-slate-50/50 flex items-center justify-between">
-            <span class="text-[11px] text-slate-500 font-medium">接入入口 (Anycast 边缘)</span>
+            <span class="text-[11px] text-slate-500 font-medium">ProxyIP 接入 CF 机房</span>
             <span id="diag-inbound" class="text-xs font-bold text-slate-700 mono">待探测</span>
           </div>
           <div class="p-2.5 rounded-xl border border-slate-100 bg-slate-50/50 flex items-center justify-between">
-            <span class="text-[11px] text-slate-500 font-medium">双出口隔离状态</span>
+            <span class="text-[11px] text-slate-500 font-medium">双出口拓扑状态</span>
             <span id="diag-isolation" class="text-xs font-bold text-slate-700 mono">待比对</span>
           </div>
           <div class="p-2.5 rounded-xl border border-slate-100 bg-slate-50/50 flex items-center justify-between">
-            <span class="text-[11px] text-slate-500 font-medium">出站纯净度均分</span>
+            <span class="text-[11px] text-slate-500 font-medium">综合风控均分</span>
             <span id="diag-score" class="text-xs font-bold text-slate-700 mono">待评估</span>
           </div>
         </div>
@@ -793,7 +793,7 @@
       <!-- 核心双出站对比卡片网格 -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
 
-        <!-- 卡片 1：非 CF 网站出站 (Worker 默认出口) -->
+        <!-- 卡片 1：普通网站出站 (非 CF 目标 · 测 Worker 原生出口) -->
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
           <div class="p-4 bg-slate-50/80 border-b border-slate-200/80 flex items-center justify-between">
             <div class="flex items-center space-x-2.5">
@@ -802,10 +802,10 @@
               </div>
               <div>
                 <h3 class="text-xs font-bold text-slate-900 flex items-center space-x-1.5">
-                  <span>非 Cloudflare 目标出站</span>
-                  <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 mono">WORKER 原生</span>
+                  <span>普通网站出站（非 CF 站点）</span>
+                  <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 mono">WORKER / 主出口</span>
                 </h3>
-                <p class="text-[10px] text-slate-400">访问 Google / YouTube / Twitter / GitHub 等</p>
+                <p class="text-[10px] text-slate-400">测访问 Google / 油管 / GitHub 等网站时对方看到的 IP（纯非 CF 探针）</p>
               </div>
             </div>
             <span id="card-noncf-tag" class="text-[10px] px-2 py-0.5 rounded-full bg-slate-200/70 text-slate-600 font-semibold mono">待测</span>
@@ -815,31 +815,34 @@
             <!-- IP 地址大号展示与复制 -->
             <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between">
               <div>
-                <div class="text-[10px] text-slate-400 uppercase font-bold tracking-wider">OUTBOUND IP</div>
+                <div class="text-[10px] text-slate-400 uppercase font-bold tracking-wider flex items-center space-x-1.5">
+                  <span>OUTBOUND IP</span>
+                  <span id="val-noncf-probe" class="normal-case font-normal text-blue-600 mono"></span>
+                </div>
                 <div id="val-noncf-ip" class="text-base font-bold text-slate-900 mono mt-0.5">--.--.--.--</div>
               </div>
-              <button id="btn-copy-noncf-ip" onclick="copyText(document.getElementById('val-noncf-ip').innerText, '已复制非 CF 出口 IP')" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition cursor-pointer flex items-center space-x-1 shadow-2xs">
+              <button id="btn-copy-noncf-ip" onclick="copyText(document.getElementById('val-noncf-ip').innerText, '已复制普通网站出口 IP')" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition cursor-pointer flex items-center space-x-1 shadow-2xs">
                 <span>📋 复制</span>
               </button>
             </div>
 
             <!-- 详细属性列表 -->
             <div class="space-y-2.5 text-xs">
-              <div class="flex items-center justify-between pb-2 border-b border-slate-100">
-                <span class="text-slate-500">地理位置</span>
-                <span id="val-noncf-geo" class="font-semibold text-slate-800 mono">--</span>
+              <div class="flex items-center justify-between pb-2 border-b border-slate-100 gap-2">
+                <span class="text-slate-500 shrink-0">地理位置 / 时区</span>
+                <span id="val-noncf-geo" class="font-semibold text-slate-800 mono text-right">--</span>
               </div>
-              <div class="flex items-center justify-between pb-2 border-b border-slate-100">
-                <span class="text-slate-500">网络归属 (ASN / ISP)</span>
-                <span id="val-noncf-isp" class="font-semibold text-slate-800 mono">--</span>
+              <div class="flex items-center justify-between pb-2 border-b border-slate-100 gap-2">
+                <span class="text-slate-500 shrink-0">网络归属 (ASN / ISP)</span>
+                <span id="val-noncf-isp" class="font-semibold text-slate-800 mono text-right">--</span>
               </div>
-              <div class="flex items-center justify-between pb-2 border-b border-slate-100">
-                <span class="text-slate-500">网络类型</span>
-                <span id="val-noncf-type" class="font-semibold text-slate-800 mono">--</span>
+              <div class="flex items-center justify-between pb-2 border-b border-slate-100 gap-2">
+                <span class="text-slate-500 shrink-0">网络属性类型</span>
+                <span id="val-noncf-type" class="font-semibold text-slate-800 mono text-right">--</span>
               </div>
-              <div class="flex items-center justify-between pb-2 border-b border-slate-100">
-                <span class="text-slate-500">反代与代理识别</span>
-                <span id="val-noncf-proxyflag" class="font-semibold text-slate-800 mono">--</span>
+              <div class="flex items-center justify-between pb-2 border-b border-slate-100 gap-2">
+                <span class="text-slate-500 shrink-0">细项风控标签</span>
+                <span id="val-noncf-proxyflag" class="font-semibold text-slate-800 text-right flex flex-wrap justify-end gap-1">--</span>
               </div>
             </div>
 
@@ -855,7 +858,7 @@
               <div class="flex items-center justify-between text-[10px] text-slate-400">
                 <span>0 分 (极度纯净)</span>
                 <span id="txt-noncf-risk-level">风险度待评估</span>
-                <span>100 分 (黑名单)</span>
+                <span>100 分 (高危黑名单)</span>
               </div>
             </div>
           </div>
@@ -870,10 +873,10 @@
               </div>
               <div>
                 <h3 class="text-xs font-bold text-slate-900 flex items-center space-x-1.5">
-                  <span>Cloudflare 目标出站</span>
-                  <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 mono">PROXYIP 反代</span>
+                  <span>Cloudflare 网站出站（ProxyIP）</span>
+                  <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 mono">PROXYIP 反代出口</span>
                 </h3>
-                <p class="text-[10px] text-slate-400">访问 Discord / Notion / 套了 CF CDN 的站点</p>
+                <p class="text-[10px] text-slate-400">测访问 ChatGPT / Discord / CF 官网等套 CF 站点时对方看到的 IP</p>
               </div>
             </div>
             <span id="card-cf-tag" class="text-[10px] px-2 py-0.5 rounded-full bg-slate-200/70 text-slate-600 font-semibold mono">待测</span>
@@ -883,7 +886,10 @@
             <!-- IP 地址大号展示与复制 -->
             <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between">
               <div>
-                <div class="text-[10px] text-slate-400 uppercase font-bold tracking-wider">PROXYIP OUTBOUND</div>
+                <div class="text-[10px] text-slate-400 uppercase font-bold tracking-wider flex items-center space-x-1.5">
+                  <span>PROXYIP OUTBOUND</span>
+                  <span id="val-cf-probe" class="normal-case font-normal text-emerald-600 mono"></span>
+                </div>
                 <div id="val-cf-ip" class="text-base font-bold text-slate-900 mono mt-0.5">--.--.--.--</div>
               </div>
               <button id="btn-copy-cf-ip" onclick="copyText(document.getElementById('val-cf-ip').innerText, '已复制 ProxyIP 出口 IP')" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition cursor-pointer flex items-center space-x-1 shadow-2xs">
@@ -893,21 +899,25 @@
 
             <!-- 详细属性列表 -->
             <div class="space-y-2.5 text-xs">
-              <div class="flex items-center justify-between pb-2 border-b border-slate-100">
-                <span class="text-slate-500">Cloudflare 机房代号 (Colo)</span>
-                <span id="val-cf-colo" class="font-bold text-indigo-600 mono px-2 py-0.5 rounded bg-indigo-50">--</span>
+              <div class="flex items-center justify-between pb-2 border-b border-slate-100 gap-2">
+                <span class="text-slate-500 shrink-0">接入 CF 机房 / 协议</span>
+                <span id="val-cf-colo" class="font-bold text-indigo-600 mono px-2 py-0.5 rounded bg-indigo-50 text-right">--</span>
               </div>
-              <div class="flex items-center justify-between pb-2 border-b border-slate-100">
-                <span class="text-slate-500">地理位置与国家</span>
-                <span id="val-cf-geo" class="font-semibold text-slate-800 mono">--</span>
+              <div class="flex items-center justify-between pb-2 border-b border-slate-100 gap-2">
+                <span class="text-slate-500 shrink-0">地理位置 / 时区</span>
+                <span id="val-cf-geo" class="font-semibold text-slate-800 mono text-right">--</span>
               </div>
-              <div class="flex items-center justify-between pb-2 border-b border-slate-100">
-                <span class="text-slate-500">网络归属 (ASN / ISP)</span>
-                <span id="val-cf-isp" class="font-semibold text-slate-800 mono">--</span>
+              <div class="flex items-center justify-between pb-2 border-b border-slate-100 gap-2">
+                <span class="text-slate-500 shrink-0">网络归属 (ASN / ISP)</span>
+                <span id="val-cf-isp" class="font-semibold text-slate-800 mono text-right">--</span>
               </div>
-              <div class="flex items-center justify-between pb-2 border-b border-slate-100">
-                <span class="text-slate-500">网络类型</span>
-                <span id="val-cf-type" class="font-semibold text-slate-800 mono">--</span>
+              <div class="flex items-center justify-between pb-2 border-b border-slate-100 gap-2">
+                <span class="text-slate-500 shrink-0">网络属性类型</span>
+                <span id="val-cf-type" class="font-semibold text-slate-800 mono text-right">--</span>
+              </div>
+              <div class="flex items-center justify-between pb-2 border-b border-slate-100 gap-2">
+                <span class="text-slate-500 shrink-0">细项风控标签</span>
+                <span id="val-cf-proxyflag" class="font-semibold text-slate-800 text-right flex flex-wrap justify-end gap-1">--</span>
               </div>
             </div>
 
@@ -923,7 +933,7 @@
               <div class="flex items-center justify-between text-[10px] text-slate-400">
                 <span>0 分 (极度纯净)</span>
                 <span id="txt-cf-risk-level">风险度待评估</span>
-                <span>100 分 (黑名单)</span>
+                <span>100 分 (高危黑名单)</span>
               </div>
             </div>
           </div>
@@ -1850,7 +1860,10 @@
       setFieldLoading('val-cf-geo');
       setFieldLoading('val-cf-isp');
       setFieldLoading('val-cf-type');
+      setFieldLoading('val-cf-proxyflag');
       setFieldLoading('val-cf-risk');
+      if (document.getElementById('val-noncf-probe')) document.getElementById('val-noncf-probe').innerText = '';
+      if (document.getElementById('val-cf-probe')) document.getElementById('val-cf-probe').innerText = '';
       document.getElementById('card-cf-tag').innerText = "探测中...";
       document.getElementById('card-cf-tag').className = "text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-semibold mono animate-pulse";
 
@@ -1987,86 +2000,146 @@
       return null;
     }
 
-    function renderNonCfCard(raw, intel) {
-      const ip = (raw && raw.ip) || (intel && intel.ip) || '未探测到';
-      document.getElementById('val-noncf-ip').innerText = ip;
-      document.getElementById('card-noncf-tag').innerText = "已就绪";
-      document.getElementById('card-noncf-tag').className = "text-[10px] px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 font-semibold mono";
+    function buildRiskTagPills(intel) {
+      if (!intel || !intel.intel_sources || intel.intel_sources.length === 0) {
+        return '<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[10px]">暂未获取到标签</span>';
+      }
+      const pills = [];
+      if (intel.is_cf_official) pills.push('<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px]">☁️ CF机房</span>');
+      if (intel.is_proxy) pills.push('<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px]">⚠️ 代理标记</span>');
+      if (intel.is_vpn) pills.push('<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px]">⚠️ VPN</span>');
+      if (intel.is_tor) pills.push('<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px]">🚫 Tor</span>');
+      if (intel.is_mobile) pills.push('<span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 text-[10px]">📱 蜂窝宽带</span>');
+      if (intel.is_datacenter && !intel.is_cf_official) pills.push('<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px]">🏢 商业机房</span>');
+      if (pills.length === 0) {
+        pills.push('<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px]">✅ 无代理/VPN/黑名单标记</span>');
+      }
+      return pills.join('');
+    }
 
-      const country = (intel && intel.country) || (raw && raw.country) || '未知';
-      const city = (intel && intel.city) || (raw && raw.city) || '';
-      document.getElementById('val-noncf-geo').innerText = `${country}${city ? ' · ' + city : ''}`;
+    function buildTypeBadgeHtml(intel) {
+      if (!intel || !intel.ip_category) return '<span class="text-slate-400">暂未识别</span>';
+      if (intel.ip_category.includes('住宅')) {
+        return `<span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">${intel.ip_category}</span>`;
+      }
+      if (intel.ip_category.includes('蜂窝')) {
+        return `<span class="px-2 py-0.5 rounded bg-sky-50 text-sky-700 font-semibold">${intel.ip_category}</span>`;
+      }
+      if (intel.ip_category.includes('Cloudflare')) {
+        return `<span class="px-2 py-0.5 rounded bg-amber-50 text-amber-700 font-semibold">${intel.ip_category}</span>`;
+      }
+      return `<span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">${intel.ip_category}</span>`;
+    }
 
-      const isp = (intel && intel.isp) || (raw && raw.org) || 'Cloudflare, Inc.';
-      const asn = (intel && intel.asn) || '';
-      document.getElementById('val-noncf-isp').innerText = `${asn ? asn + ' ' : ''}${isp}`;
+    function renderRiskBar(prefix, intel) {
+      const score = intel && intel.risk_score !== null && intel.risk_score !== undefined ? intel.risk_score : null;
+      const riskLevel = (intel && intel.risk_level) || '暂未获取到风控数据';
+      const valEl = document.getElementById(`val-${prefix}-risk`);
+      const bar = document.getElementById(`bar-${prefix}-risk`);
+      const txtEl = document.getElementById(`txt-${prefix}-risk-level`);
 
-      const isDc = intel ? intel.is_datacenter : true;
-      document.getElementById('val-noncf-type').innerHTML = isDc 
-        ? '<span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">🏢 商业数据中心 (Hosting)</span>'
-        : '<span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">🏠 住宅家庭宽带 (Residential)</span>';
-
-      const isProxy = intel ? intel.is_proxy : true;
-      document.getElementById('val-noncf-proxyflag').innerHTML = isProxy 
-        ? '<span class="text-amber-600 font-semibold">⚠️ 标记为代理出口 (Worker)</span>'
-        : '<span class="text-emerald-600 font-semibold">✅ 未标记为常规代理</span>';
-
-      const score = intel ? intel.risk_score : 15;
-      const riskLevel = intel ? intel.risk_level : "低风险";
-      document.getElementById('val-noncf-risk').innerText = `${score} / 100 (${riskLevel})`;
-      
-      const bar = document.getElementById('bar-noncf-risk');
+      if (score === null) {
+        valEl.innerText = '-- / 100 (未获取)';
+        bar.style.width = '0%';
+        bar.className = 'h-full bg-slate-300 rounded-full transition-all duration-500';
+        txtEl.innerText = riskLevel;
+        return;
+      }
+      valEl.innerText = `${score} / 100 (${riskLevel})`;
       bar.style.width = `${Math.min(100, Math.max(5, score))}%`;
       if (score <= 20) bar.className = "h-full bg-emerald-500 rounded-full transition-all duration-500";
       else if (score <= 50) bar.className = "h-full bg-amber-500 rounded-full transition-all duration-500";
       else bar.className = "h-full bg-rose-500 rounded-full transition-all duration-500";
+      txtEl.innerText = riskLevel;
+    }
 
-      document.getElementById('txt-noncf-risk-level').innerText = riskLevel;
+    function renderNonCfCard(raw, intel) {
+      const ip = (raw && raw.ip) || (intel && intel.ip) || '';
+      if (!ip) {
+        document.getElementById('val-noncf-ip').innerText = '探测失败';
+        document.getElementById('card-noncf-tag').innerText = '超时/失败';
+        document.getElementById('card-noncf-tag').className = "text-[10px] px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-semibold mono";
+        document.getElementById('val-noncf-geo').innerText = '--';
+        document.getElementById('val-noncf-isp').innerText = '--';
+        document.getElementById('val-noncf-type').innerText = '--';
+        document.getElementById('val-noncf-proxyflag').innerText = '--';
+        renderRiskBar('noncf', null);
+        return;
+      }
+
+      const verTag = ip.includes(':') ? 'IPv6' : 'IPv4';
+      document.getElementById('val-noncf-ip').innerText = ip;
+      const probeSrc = raw && raw.probe_source ? `${raw.probe_source} · ${raw.latency_ms || 0}ms · ${verTag}` : verTag;
+      const probeEl = document.getElementById('val-noncf-probe');
+      if (probeEl) probeEl.innerText = `(${probeSrc})`;
+      document.getElementById('card-noncf-tag').innerText = raw && raw.latency_ms ? `${raw.latency_ms}ms` : '已就绪';
+      document.getElementById('card-noncf-tag').className = "text-[10px] px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 font-semibold mono";
+
+      const geoParts = [(intel && intel.country) || (raw && raw.country) || '', (intel && intel.region) || '', (intel && intel.city) || (raw && raw.city) || ''].filter(Boolean);
+      const tz = (intel && intel.timezone) || (raw && raw.timezone) || '';
+      document.getElementById('val-noncf-geo').innerText = (geoParts.join(' · ') || '暂未获取到') + (tz ? ` (${tz})` : '');
+
+      const asn = (intel && intel.asn) || '';
+      const isp = (intel && intel.isp) || (raw && raw.isp) || (raw && raw.org) || '';
+      const org = (intel && intel.org && intel.org !== isp) ? ` / ${intel.org}` : '';
+      document.getElementById('val-noncf-isp').innerText = `${asn ? asn + ' ' : ''}${isp}${org}` || '暂未获取到';
+
+      document.getElementById('val-noncf-type').innerHTML = buildTypeBadgeHtml(intel);
+      document.getElementById('val-noncf-proxyflag').innerHTML = buildRiskTagPills(intel);
+      renderRiskBar('noncf', intel);
     }
 
     function renderCfCard(raw, intel) {
-      const ip = (raw && raw.ip) || (intel && intel.ip) || '未探测到';
+      const ip = (raw && raw.ip) || (intel && intel.ip) || '';
+      if (!ip) {
+        document.getElementById('val-cf-ip').innerText = '探测失败 (ProxyIP 可能失效)';
+        document.getElementById('card-cf-tag').innerText = '无法连通';
+        document.getElementById('card-cf-tag').className = "text-[10px] px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-semibold mono";
+        document.getElementById('val-cf-colo').innerText = '连接失败';
+        document.getElementById('val-cf-geo').innerText = '--';
+        document.getElementById('val-cf-isp').innerText = '--';
+        document.getElementById('val-cf-type').innerText = '--';
+        document.getElementById('val-cf-proxyflag').innerText = '--';
+        renderRiskBar('cf', null);
+        return;
+      }
+
+      const verTag = ip.includes(':') ? 'IPv6' : 'IPv4';
       document.getElementById('val-cf-ip').innerText = ip;
-      document.getElementById('card-cf-tag').innerText = "已就绪";
+      const probeSrc = raw && raw.probe_source ? `${raw.probe_source} · ${raw.latency_ms || 0}ms · ${verTag}` : verTag;
+      const probeEl = document.getElementById('val-cf-probe');
+      if (probeEl) probeEl.innerText = `(${probeSrc})`;
+      document.getElementById('card-cf-tag').innerText = raw && raw.latency_ms ? `${raw.latency_ms}ms` : '已就绪';
       document.getElementById('card-cf-tag').className = "text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-semibold mono";
 
-      const colo = (raw && raw.colo) || 'LAX';
-      const coloMeta = COLO_MAP[colo] || { name: colo, flag: '🌐' };
-      document.getElementById('val-cf-colo').innerHTML = `<span class="mr-1">${coloMeta.flag || '🌐'}</span>${colo} (${coloMeta.name || 'Cloudflare 边缘'})`;
+      const colo = (raw && raw.colo) || '';
+      const coloMeta = COLO_MAP[colo] || { name: colo || '未知', flag: '🌐' };
+      const protoInfo = [raw && raw.tls, raw && raw.http].filter(Boolean).join(' / ');
+      document.getElementById('val-cf-colo').innerHTML = colo
+        ? `<span class="mr-1">${coloMeta.flag || '🌐'}</span>${colo} (${coloMeta.name})${protoInfo ? ' · ' + protoInfo : ''}`
+        : '未知机房';
 
-      const country = (intel && intel.country) || (raw && raw.loc) || 'US';
-      const city = (intel && intel.city) || '';
-      document.getElementById('val-cf-geo').innerText = `${country}${city ? ' · ' + city : ''}`;
+      const geoParts = [(intel && intel.country) || (raw && raw.loc) || '', (intel && intel.region) || '', (intel && intel.city) || ''].filter(Boolean);
+      const tz = (intel && intel.timezone) || '';
+      document.getElementById('val-cf-geo').innerText = (geoParts.join(' · ') || '暂未获取到') + (tz ? ` (${tz})` : '');
 
-      const isp = (intel && intel.isp) || 'NTT / Cloudflare Partner';
       const asn = (intel && intel.asn) || '';
-      document.getElementById('val-cf-isp').innerText = `${asn ? asn + ' ' : ''}${isp}`;
+      const isp = (intel && intel.isp) || '';
+      const org = (intel && intel.org && intel.org !== isp) ? ` / ${intel.org}` : '';
+      document.getElementById('val-cf-isp').innerText = `${asn ? asn + ' ' : ''}${isp}${org}` || '暂未获取到';
 
-      const isDc = intel ? intel.is_datacenter : false;
-      document.getElementById('val-cf-type').innerHTML = isDc 
-        ? '<span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">🏢 商业数据中心</span>'
-        : '<span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">🏠 住宅宽带 / 独立节点</span>';
-
-      const score = intel ? intel.risk_score : 0;
-      const riskLevel = intel ? intel.risk_level : "极低风险 (纯净)";
-      document.getElementById('val-cf-risk').innerText = `${score} / 100 (${riskLevel})`;
-
-      const bar = document.getElementById('bar-cf-risk');
-      bar.style.width = `${Math.min(100, Math.max(5, score))}%`;
-      if (score <= 20) bar.className = "h-full bg-emerald-500 rounded-full transition-all duration-500";
-      else if (score <= 50) bar.className = "h-full bg-amber-500 rounded-full transition-all duration-500";
-      else bar.className = "h-full bg-rose-500 rounded-full transition-all duration-500";
-
-      document.getElementById('txt-cf-risk-level').innerText = riskLevel;
+      document.getElementById('val-cf-type').innerHTML = buildTypeBadgeHtml(intel);
+      document.getElementById('val-cf-proxyflag').innerHTML = buildRiskTagPills(intel);
+      renderRiskBar('cf', intel);
     }
 
     function renderDiagnosisSummary(worker, proxy, wIntel, pIntel) {
       const wIP = worker && worker.ip;
       const pIP = proxy && proxy.ip;
-      const colo = (proxy && proxy.colo) || 'LAX';
-      const coloMeta = COLO_MAP[colo] || { name: colo, flag: '🌐' };
+      const colo = (proxy && proxy.colo) || '';
+      const coloMeta = COLO_MAP[colo] || { name: colo || '未知', flag: '🌐' };
 
-      document.getElementById('diag-inbound').innerText = `${colo} (${coloMeta.name})`;
+      document.getElementById('diag-inbound').innerText = colo ? `${colo} (${coloMeta.name})` : '未连通';
 
       const boxIcon = document.getElementById('inspect-conclusion-icon');
       const boxTitle = document.getElementById('inspect-conclusion-title');
@@ -2074,27 +2147,45 @@
       const diagIso = document.getElementById('diag-isolation');
       const diagScore = document.getElementById('diag-score');
 
-      const s1 = wIntel ? wIntel.risk_score : 15;
-      const s2 = pIntel ? pIntel.risk_score : 0;
-      const avgScore = Math.round((s1 + s2) / 2);
-      diagScore.innerText = `${avgScore} / 100 (${avgScore <= 20 ? '极纯净' : '良好'})`;
+      const scores = [wIntel && wIntel.risk_score, pIntel && pIntel.risk_score].filter(s => s !== null && s !== undefined);
+      if (scores.length > 0) {
+        const avgScore = Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
+        diagScore.innerText = `${avgScore} / 100 (${avgScore <= 20 ? '极纯净' : avgScore <= 45 ? '良好' : '偏高'})`;
+      } else {
+        diagScore.innerText = '暂未获取';
+      }
 
       if (wIP && pIP && wIP !== pIP) {
-        diagIso.innerText = "🟢 完全隔离分流";
+        diagIso.innerText = "🟢 双出口独立隔离";
         boxIcon.innerHTML = "✅";
         boxIcon.className = "w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 font-bold text-sm";
-        boxTitle.innerHTML = `<span class="text-emerald-700 font-bold">双通道分流工作完全正常！ProxyIP 已成功接管</span>`;
-        boxDesc.innerHTML = `您的节点在访问 Cloudflare 保护的网站时成功使用了 ProxyIP 出口（<b class="text-slate-800 mono">${pIP}</b> · ${colo}），在访问其他常规网站时走 Worker 原生出口（<b class="text-slate-800 mono">${wIP}</b>）。两条路径已完全隔离，彻底避免了 Error 1000 回环！`;
+        boxTitle.innerHTML = `<span class="text-emerald-700 font-bold">CF 双出口分流完全正常！ProxyIP 已生效</span>`;
+        boxDesc.innerHTML = `普通网站走左侧出口 <b class="text-slate-800 mono">${wIP}</b>（${(wIntel && wIntel.ip_category) || '原生出口'}），套 CF 的网站走右侧 ProxyIP 出口 <b class="text-slate-800 mono">${pIP}</b>（${(pIntel && pIntel.ip_category) || '反代出口'} · 接入 ${colo}），两端完全隔离无串台！`;
       } else if (wIP && pIP && wIP === pIP) {
-        diagIso.innerText = "🟡 单一相同出口";
-        boxIcon.innerHTML = "⚠️";
-        boxIcon.className = "w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 font-bold text-sm";
-        boxTitle.innerHTML = `<span class="text-amber-800 font-bold">提示：双出口 IP 相同，ProxyIP 可能未生效</span>`;
-        boxDesc.innerHTML = `检测到两端出口 IP 均为 <b class="text-slate-800 mono">${wIP}</b>。这通常表明您的 Worker 脚本中未配置或配置的 ProxyIP 失效，此时如果访问套了 CF 盾的网站可能会报 1000 错误。`;
+        const isCfIp = (wIntel && wIntel.is_cf_official) || (pIntel && pIntel.is_cf_official);
+        if (isCfIp) {
+          diagIso.innerText = "🟠 同为 CF 机房出口";
+          boxIcon.innerHTML = "⚠️";
+          boxIcon.className = "w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 font-bold text-sm";
+          boxTitle.innerHTML = `<span class="text-amber-800 font-bold">警告：双出口均为 CF IP (${wIP})，ProxyIP 可能未生效</span>`;
+          boxDesc.innerHTML = `两端都落在了 Cloudflare 机房 IP 上，访问部分套 CF 网站可能报错，请检查后台 ProxyIP 是否填错或已失效。`;
+        } else {
+          diagIso.innerText = "🔵 单一固定出口";
+          boxIcon.innerHTML = "🛰️";
+          boxIcon.className = "w-8 h-8 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center shrink-0 font-bold text-sm";
+          boxTitle.innerHTML = `<span class="text-blue-800 font-bold">当前为单一固定出口（VPS 主力 / 全局链式代理生效中）</span>`;
+          boxDesc.innerHTML = `访问普通网站与 Cloudflare 网站均统一通过 <b class="text-slate-800 mono">${wIP}</b>（${(wIntel && wIntel.isp) || '独立节点'} · ${(wIntel && wIntel.ip_category) || ''}）出站，两端都能畅通访问，属正常状态。`;
+        }
+      } else if (wIP && !pIP) {
+        diagIso.innerText = "🔴 CF 出口中断";
+        boxIcon.innerHTML = "❌";
+        boxIcon.className = "w-8 h-8 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center shrink-0 font-bold text-sm";
+        boxTitle.innerHTML = `<span class="text-rose-700 font-bold">普通网站通畅，但 Cloudflare 网站出站失败！</span>`;
+        boxDesc.innerHTML = `左侧普通网站出口 <b class="text-slate-800 mono">${wIP}</b> 正常，但右侧访问 CF 官网失败——这是典型的 <b>ProxyIP 失效或填成了 CF 隐藏段</b> 症状，请去 ProxyIP 面板重新挑一个真反代替换！`;
       } else {
-        diagIso.innerText = "⚪ 部分连通";
-        boxTitle.innerText = "探测完成：已抓取部分可用出站数据";
-        boxDesc.innerText = "请检查客户端系统代理开关是否已打开。若需更全面结果，可随时点击重新体检。";
+        diagIso.innerText = "⚪ 未完全连通";
+        boxTitle.innerText = "部分探测失败，请检查代理软件是否开启";
+        boxDesc.innerText = "可确认客户端连接正常后点击「重新全面体检」。";
       }
     }
 
