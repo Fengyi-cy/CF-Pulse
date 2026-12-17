@@ -118,7 +118,13 @@ COLO_TO_COUNTRY = {
     "LHR": "GB", "MAN": "GB",
     "AMS": "NL",
     "CDG": "FR", "MRS": "FR",
-    "ZRH": "CH", "ARN": "SE", "HEL": "FI", "WAW": "PL", "SYD": "AU", "MEL": "AU"
+    "ZRH": "CH", "ARN": "SE", "HEL": "FI", "WAW": "PL", "SYD": "AU", "MEL": "AU",
+    "BNE": "AU", "PER": "AU", "AKL": "NZ",
+    "MXP": "IT", "FCO": "IT", "MAD": "ES", "BCN": "ES", "LIS": "PT",
+    "DUB": "IE", "VIE": "AT", "PRG": "CZ", "CPH": "DK", "OSL": "NO", "BRU": "BE",
+    "BOM": "IN", "DEL": "IN", "MAA": "IN", "BLR": "IN",
+    "BKK": "TH", "KUL": "MY", "SGN": "VN", "HAN": "VN", "MNL": "PH", "CGK": "ID",
+    "DXB": "AE", "IST": "TR", "GRU": "BR", "GIG": "BR", "EZE": "AR", "SCL": "CL", "MEX": "MX"
 }
 
 COUNTRY_TO_COLOS = {}
@@ -990,6 +996,97 @@ class ProxyIPTaskManager:
                 self.stop_requested = True
                 self.add_log("\n[系统提示] 正在中止 ProxyIP 探测任务...")
 
+    BUILTIN_PROXY_DOMAINS = [
+        # CMLiussss.net 全区 + 全云厂维护系列
+        ("ProxyIP.US.CMLiussss.net", "US"),
+        ("ProxyIP.SG.CMLiussss.net", "SG"),
+        ("ProxyIP.JP.CMLiussss.net", "JP"),
+        ("ProxyIP.HK.CMLiussss.net", "HK"),
+        ("ProxyIP.KR.CMLiussss.net", "KR"),
+        ("ProxyIP.TW.CMLiussss.net", "TW"),
+        ("ProxyIP.DE.CMLiussss.net", "DE"),
+        ("ProxyIP.GB.CMLiussss.net", "GB"),
+        ("ProxyIP.NL.CMLiussss.net", "NL"),
+        ("ProxyIP.FR.CMLiussss.net", "FR"),
+        ("ProxyIP.CA.CMLiussss.net", "CA"),
+        ("ProxyIP.AU.CMLiussss.net", "AU"),
+        ("ProxyIP.IN.CMLiussss.net", "IN"),
+        ("ProxyIP.SE.CMLiussss.net", "SE"),
+        ("ProxyIP.FI.CMLiussss.net", "FI"),
+        ("ProxyIP.PL.CMLiussss.net", "PL"),
+        ("ProxyIP.CH.CMLiussss.net", "CH"),
+        ("ProxyIP.IT.CMLiussss.net", "IT"),
+        ("ProxyIP.ES.CMLiussss.net", "ES"),
+        ("ProxyIP.IE.CMLiussss.net", "IE"),
+        ("ProxyIP.AT.CMLiussss.net", "AT"),
+        ("ProxyIP.CZ.CMLiussss.net", "CZ"),
+        ("ProxyIP.DK.CMLiussss.net", "DK"),
+        ("ProxyIP.NO.CMLiussss.net", "NO"),
+        ("ProxyIP.BE.CMLiussss.net", "BE"),
+        ("ProxyIP.BR.CMLiussss.net", "BR"),
+        ("ProxyIP.NZ.CMLiussss.net", "NZ"),
+        ("ProxyIP.TH.CMLiussss.net", "TH"),
+        ("ProxyIP.MY.CMLiussss.net", "MY"),
+        ("ProxyIP.VN.CMLiussss.net", "VN"),
+        ("ProxyIP.AE.CMLiussss.net", "AE"),
+        ("ProxyIP.TR.CMLiussss.net", "TR"),
+        ("ProxyIP.LV.CMLiussss.net", "LV"),
+        ("ProxyIP.Oracle.CMLiussss.net", "N/A"),
+        ("ProxyIP.DigitalOcean.CMLiussss.net", "N/A"),
+        ("ProxyIP.Vultr.CMLiussss.net", "N/A"),
+        ("ProxyIP.Alibaba.CMLiussss.net", "N/A"),
+        ("ProxyIP.Tencent.CMLiussss.net", "N/A"),
+        ("ProxyIP.Multacom.CMLiussss.net", "US"),
+        ("ProxyIP.CMLiussss.net", "N/A"),
+        # fxxk.dedyn.io 全区 + 全云厂系列
+        ("proxyip.us.fxxk.dedyn.io", "US"),
+        ("proxyip.sg.fxxk.dedyn.io", "SG"),
+        ("proxyip.jp.fxxk.dedyn.io", "JP"),
+        ("proxyip.hk.fxxk.dedyn.io", "HK"),
+        ("proxyip.kr.fxxk.dedyn.io", "KR"),
+        ("proxyip.tw.fxxk.dedyn.io", "TW"),
+        ("proxyip.de.fxxk.dedyn.io", "DE"),
+        ("proxyip.gb.fxxk.dedyn.io", "GB"),
+        ("proxyip.nl.fxxk.dedyn.io", "NL"),
+        ("proxyip.fr.fxxk.dedyn.io", "FR"),
+        ("proxyip.ca.fxxk.dedyn.io", "CA"),
+        ("proxyip.au.fxxk.dedyn.io", "AU"),
+        ("proxyip.se.fxxk.dedyn.io", "SE"),
+        ("proxyip.fi.fxxk.dedyn.io", "FI"),
+        ("proxyip.pl.fxxk.dedyn.io", "PL"),
+        ("proxyip.ch.fxxk.dedyn.io", "CH"),
+        ("proxyip.it.fxxk.dedyn.io", "IT"),
+        ("proxyip.es.fxxk.dedyn.io", "ES"),
+        ("proxyip.in.fxxk.dedyn.io", "IN"),
+        ("proxyip.br.fxxk.dedyn.io", "BR"),
+        ("proxyip.aliyun.fxxk.dedyn.io", "N/A"),
+        ("proxyip.oracle.fxxk.dedyn.io", "N/A"),
+        ("proxyip.digitalocean.fxxk.dedyn.io", "N/A"),
+        ("proxyip.vultr.fxxk.dedyn.io", "N/A"),
+        ("proxyip.multacom.fxxk.dedyn.io", "US"),
+        ("proxyip.fxxk.dedyn.io", "US"),
+        # ipdb.rr.nu 系列 (Mingyu)
+        ("us.ipdb.rr.nu", "US"),
+        ("jp.ipdb.rr.nu", "JP"),
+        ("hk.ipdb.rr.nu", "HK"),
+        ("sg.ipdb.rr.nu", "SG"),
+        ("kr.ipdb.rr.nu", "KR"),
+        ("tw.ipdb.rr.nu", "TW"),
+        ("nl.ipdb.rr.nu", "NL"),
+        ("de.ipdb.rr.nu", "DE"),
+        ("ipdb.rr.nu", "N/A"),
+        # 其他社区高频高可用反代域名
+        ("bestproxy.onecf.eu.org", "N/A"),
+        ("proxy.xxxxxxxx.tk", "N/A"),
+        ("ts.hpc.tw", "TW"),
+        ("workers.cloudflare.cyou", "HK"),
+        ("cdn-b100.xn--b6gac.eu.org", "N/A"),
+        ("cdn-all.xn--b6gac.eu.org", "N/A"),
+        ("cdn.xn--b6gac.eu.org", "N/A"),
+        ("bpb.yousef.isegaro.com", "N/A"),
+        ("proxyip.090227.xyz", "N/A"),
+    ]
+
     def _parse_proxy_lines(self, raw_text, default_cc="N/A", source_name="bestcf"):
         """兼容解析 bestcf(天诚/S5公益) / cmliu baipiao / CFPilot relay-ips 等多种纯文本反代格式"""
         items = []
@@ -1077,6 +1174,9 @@ class ProxyIPTaskManager:
                 f"https://raw.githubusercontent.com/free-nodes/bestcf/main/s5gy/{cc_low}.txt",
                 f"https://bestcf.pages.dev/s5gy/{cc_low}.txt",
             ]),
+            ("cfnew-ipdb", [
+                f"https://raw.githubusercontent.com/byJoey/cfnew-ipdb/main/country/{cc}.txt",
+            ]),
         ]
         for tag, urls in source_groups:
             for url in urls:
@@ -1144,6 +1244,15 @@ class ProxyIPTaskManager:
             log(f"[✓] 源3 (CFPilot 官方双通反代池): 载入 {len(parsed)} 个高可用反代 IP")
         except Exception as e:
             log(f"[提示] 源3 请求跳过: {e}")
+
+        # 源 4: wanwushequ/cfyxip 实时 CM 优选反代库（每小时更新）
+        try:
+            raw = fetch_url_text("https://raw.githubusercontent.com/wanwushequ/cfyxip/main/cmliu/all.txt", timeout=10)
+            parsed = self._parse_proxy_lines(raw, default_cc="N/A", source_name="wanwu-cm")
+            new_items.extend(parsed)
+            log(f"[✓] 源4 (wanwushequ 实时反代库): 载入 {len(parsed)} 个非 CF 反代 IP")
+        except Exception as e:
+            log(f"[提示] 源4 请求跳过: {e}")
 
         with self.lock:
             if new_items:
@@ -1303,6 +1412,7 @@ class ProxyIPTaskManager:
                 self.add_log(f"[*] 双栈真伪照妖镜就绪: 已锁定本机出口 ({', '.join(sorted(my_public_ips))})，自动剔除所有 CF 隐藏直连/透传假反代")
 
             candidates = []
+            source_type = (params.get("source_type") or ("custom" if custom_sources else "cloud")).strip()
             if custom_sources:
                 for line in custom_sources.splitlines():
                     item = line.strip()
@@ -1311,10 +1421,25 @@ class ProxyIPTaskManager:
                     item = item.split("#", 1)[0].strip()
                     if ":" in item and not item.startswith("["):
                         parts = item.rsplit(":", 1)
+                        host_val = parts[0].strip()
                         p_val = int(parts[1].strip()) if parts[1].strip().isdigit() else (target_port or 443)
-                        candidates.append({"ip": parts[0].strip(), "port": p_val})
                     else:
-                        candidates.append({"ip": item, "port": target_port or 443})
+                        host_val = item
+                        p_val = target_port or 443
+                    if _is_valid_ip_str(host_val):
+                        candidates.append({"ip": host_val, "port": p_val})
+                    elif "." in host_val:
+                        candidates.append({"domain": host_val, "ip": "", "port": p_val})
+            elif source_type == "domains":
+                self.add_log(f"[*] ProxyIP 域名优选模式: 正在校验 {len(self.BUILTIN_PROXY_DOMAINS)} 个社区活跃反代域名（自动解析最新 IP + 照妖镜验真）...")
+                for dom, cc_hint in self.BUILTIN_PROXY_DOMAINS:
+                    if target_countries and cc_hint != "N/A" and cc_hint not in target_countries:
+                        continue
+                    candidates.append({"domain": dom, "ip": "", "port": target_port or 443, "loc": cc_hint})
+                if not candidates:
+                    # 目标地区无明确标注时测全量社区域名，按实测结果筛选
+                    for dom, cc_hint in self.BUILTIN_PROXY_DOMAINS:
+                        candidates.append({"domain": dom, "ip": "", "port": target_port or 443, "loc": cc_hint})
             else:
                 pool = self.get_candidates_for_region(region, port=target_port, logger=self.add_log, residential_only=residential_only)
                 random.shuffle(pool)
@@ -1334,9 +1459,17 @@ class ProxyIPTaskManager:
             def probe(cand):
                 if self.stop_requested:
                     return None
-                ip = cand["ip"]
+                domain = cand.get("domain", "").strip()
+                ip = cand.get("ip", "").strip()
+                if domain and not ip:
+                    try:
+                        ip = socket.gethostbyname(domain)
+                    except Exception:
+                        return None
+                if not ip:
+                    return None
                 port = int(cand.get("port") or (target_port if target_port > 0 else 443))
-                res = probe_single_non_cf_ip(ip, port, my_public_ips, timeout=3.0)
+                res = probe_single_non_cf_ip(ip, port, my_public_ips, timeout=3.5)
                 if not res:
                     return None
                 cand_cc = (cand.get("loc") or "").upper()
@@ -1344,6 +1477,7 @@ class ProxyIPTaskManager:
                 # 保留反代服务器本身的物理国家归属，不被 CF 边缘任播机房覆盖（修复新加坡/日韩台被误杀为 US）
                 phys_cc = cand_cc if (cand_cc and cand_cc != "N/A") else (colo_cc or res["trace_loc"] or "N/A")
                 return {
+                    "domain": domain,
                     "ip": ip,
                     "port": port,
                     "colo": res["colo"],
@@ -1376,7 +1510,8 @@ class ProxyIPTaskManager:
                         if gemini_only and not is_gemini_region_allowed(res["colo"], res["loc"]):
                             continue
                         valid_nodes.append(res)
-                        self.add_log(f"[✓] 存活非 CF 反代: {res['ip']} (:{res['port']}) | 归属: {res['loc']} | 机房: {res['colo']} | TCP: {res['tcp_delay']}ms | TLS: {res['tls_delay']}ms")
+                        disp = f"{res['domain']} -> {res['ip']}" if res.get("domain") else res["ip"]
+                        self.add_log(f"[✓] 存活非 CF 反代: {disp} (:{res['port']}) | 归属: {res['loc']} | 机房: {res['colo']} | TCP: {res['tcp_delay']}ms | TLS: {res['tls_delay']}ms")
 
             if self.stop_requested:
                 self.add_log("\n[系统提示] 探测任务已被手动停止。")
@@ -1461,6 +1596,9 @@ class DomainTaskManager:
         domains = []
         seen = set()
         urls = [
+            "https://raw.githubusercontent.com/wanwushequ/cfyxip/main/domain/Domain-AI-VPS789.txt",
+            "https://raw.githubusercontent.com/wanwushequ/cfyxip/main/domain/Domain-TOP.txt",
+            "https://raw.githubusercontent.com/LancelotRar/best-cf-domains/main/best-cf-domain.txt",
             "https://raw.githubusercontent.com/free-nodes/bestcf/main/domain/all.txt",
             "https://bestcf.pages.dev/domain/all.txt",
             "https://raw.githubusercontent.com/free-nodes/bestcf/main/domain/Domain-Asia.txt",
@@ -1476,7 +1614,7 @@ class DomainTaskManager:
                     if s and "." in s and not _is_valid_ip_str(s) and s not in seen and len(s) < 120:
                         seen.add(s)
                         domains.append(s)
-                if len(domains) >= 40:
+                if len(domains) >= 80:
                     break
             except Exception:
                 continue

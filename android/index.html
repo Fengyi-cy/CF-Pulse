@@ -90,7 +90,7 @@
       </button>
       <button id="tab-btn-domain" onclick="switchMainTab('domain')" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition flex items-center space-x-2 cursor-pointer">
         <span>🌐 优选域名测速</span>
-        <span class="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 mono">CFPilot</span>
+        <span class="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 mono">通用</span>
       </button>
     </div>
 
@@ -210,7 +210,7 @@
               </label>
               <label class="inline-flex items-center space-x-2 cursor-pointer select-none px-3 py-2 rounded-xl border border-sky-200 bg-sky-50/60 hover:bg-sky-50 transition w-full">
                 <input type="checkbox" id="cdn-gemini-only" checked class="rounded text-sky-600 focus:ring-sky-500">
-                <span class="text-xs font-semibold text-sky-800">✨ 实测剔除 Gemini / Antigravity 不可用 IP（通过 CFPilot 穿透验真）</span>
+                <span class="text-xs font-semibold text-sky-800">✨ 实测剔除 Gemini / Antigravity 不可用 IP（支持真连接穿透验真）</span>
               </label>
             </div>
           </div>
@@ -416,9 +416,9 @@
             复制 IP:端口
           </button>
 
-          <!-- 进阶：复制 CFPilot 手动静态节点格式 -->
-          <button onclick="copyFormat('remark')" title="直接复制为 CFPilot 后台「手动静态节点」格式，粘贴即用" class="px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold transition active:scale-95">
-            🚀 复制 CFPilot 节点格式
+          <!-- 进阶：复制通用带备注格式（适用于各类 CF 节点面板） -->
+          <button onclick="copyFormat('remark')" title="复制为 IP:端口#机房[延迟] 通用格式，适用于各类 CF 节点项目" class="px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold transition active:scale-95">
+            🚀 复制带备注格式
           </button>
 
           <!-- 纯内存文本抽屉（不落盘留存文档） -->
@@ -532,23 +532,34 @@
             <span class="w-2 h-2 rounded-full bg-emerald-500 mr-2"></span>
             第一步：选择候选 ProxyIP 来源
           </h3>
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
             <label class="cursor-pointer border border-emerald-500 bg-emerald-50/40 rounded-xl p-4 flex items-start space-x-3 transition proxy-src-card" id="card-src-cloud">
               <input type="radio" name="proxyip-src-type" value="cloud" checked onchange="toggleProxySrc('cloud')" class="mt-0.5 text-emerald-600 focus:ring-emerald-500">
               <div class="space-y-1">
                 <div class="text-xs font-bold text-slate-900 flex items-center space-x-2">
-                  <span>🌐 全网云端聚合池</span>
+                  <span>☁️ 全网反代 IP 库</span>
                   <span id="badge-cloud-count" class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-200/80 text-emerald-800 font-bold mono">自动同步</span>
                 </div>
-                <p class="text-[11px] text-slate-500">自动聚合 GitHub 活跃测速源与内置优质节点库（覆盖美西、加拿大、香港、日本等各线 IDC）</p>
+                <p class="text-[11px] text-slate-500">聚合 4800+ 多国活跃反代 IP，支持新加坡/日/港/韩/台/美欧精准直拉</p>
+              </div>
+            </label>
+
+            <label class="cursor-pointer border border-slate-200 bg-white hover:bg-slate-50 rounded-xl p-4 flex items-start space-x-3 transition proxy-src-card" id="card-src-domains">
+              <input type="radio" name="proxyip-src-type" value="domains" onchange="toggleProxySrc('domains')" class="mt-0.5 text-emerald-600 focus:ring-emerald-500">
+              <div class="space-y-1">
+                <div class="text-xs font-bold text-slate-900 flex items-center space-x-2">
+                  <span>🌐 ProxyIP 反代域名优选</span>
+                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 font-bold mono">更稳防断流</span>
+                </div>
+                <p class="text-[11px] text-slate-500">实测 30+ 社区维护的 ProxyIP 域名（自动剔除死域名与假 CF，复制纯域名）</p>
               </div>
             </label>
 
             <label class="cursor-pointer border border-slate-200 bg-white hover:bg-slate-50 rounded-xl p-4 flex items-start space-x-3 transition proxy-src-card" id="card-src-custom">
               <input type="radio" name="proxyip-src-type" value="custom" onchange="toggleProxySrc('custom')" class="mt-0.5 text-emerald-600 focus:ring-emerald-500">
               <div class="space-y-1">
-                <div class="text-xs font-bold text-slate-900">✍️ 自定义输入列表</div>
-                <p class="text-[11px] text-slate-500">粘贴您私藏的 VPS 反代 IP 或域名，格式支持每行一个 IP 或 IP:端口</p>
+                <div class="text-xs font-bold text-slate-900">✍️ 自定义 IP / 域名列表</div>
+                <p class="text-[11px] text-slate-500">粘贴私藏反代 IP 或 ProxyIP 域名，每行一条自动解析验真</p>
               </div>
             </label>
           </div>
@@ -572,16 +583,31 @@
               <label class="text-xs font-semibold text-slate-700">目标地区 / 机房 (精准直拉)</label>
               <select id="proxyip-region" class="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 bg-white focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none">
                 <option value="ALL">🌐 全球所有地区 (不限)</option>
-                <option value="JP" selected>🇯🇵 日本专属 (JP / 东京·大阪)</option>
-                <option value="HK">🇭🇰 香港专属 (HK / HKG)</option>
-                <option value="SG">🇸🇬 新加坡专属 (SG / SIN)</option>
-                <option value="KR">🇰🇷 韩国专属 (KR / ICN)</option>
-                <option value="TW">🇹🇼 台湾专属 (TW / TPE)</option>
-                <option value="SJC,LAX,SFO,SEA">🇺🇸 美西机房 (SJC/LAX/SFO/SEA)</option>
-                <option value="US">🇺🇸 美国全境 (US)</option>
                 <option value="JP,HK,SG,KR,TW">🌏 亚太热门 (日/港/新/韩/台)</option>
-                <option value="CA">🇨🇦 加拿大机房 (CA)</option>
-                <option value="DE,GB,NL,FR">🇪🇺 欧洲机房 (德/英/荷/法)</option>
+                <option value="JP" selected>🇯🇵 日本 (JP / 东京·大阪)</option>
+                <option value="SG">🇸🇬 新加坡 (SG / SIN)</option>
+                <option value="HK">🇭🇰 香港 (HK / HKG)</option>
+                <option value="KR">🇰🇷 韩国 (KR / ICN)</option>
+                <option value="TW">🇹🇼 台湾 (TW / TPE)</option>
+                <option value="IN">🇮🇳 印度 (IN / 孟买·德里)</option>
+                <option value="TH,MY,VN,PH,ID">🌏 东南亚 (泰/马/越/菲/印)</option>
+                <option value="SJC,LAX,SFO,SEA">🇺🇸 美西 (SJC/LAX/SFO/SEA)</option>
+                <option value="US">🇺🇸 美国全境 (US)</option>
+                <option value="CA">🇨🇦 加拿大 (CA)</option>
+                <option value="DE,GB,NL,FR,SE,FI,PL,CH,IT,ES">🇪🇺 欧洲全境 (德/英/荷/法/北欧等)</option>
+                <option value="DE">🇩🇪 德国 (DE / 法兰克福)</option>
+                <option value="GB">🇬🇧 英国 (GB / 伦敦)</option>
+                <option value="NL">🇳🇱 荷兰 (NL / 阿姆斯特丹)</option>
+                <option value="FR">🇫🇷 法国 (FR / 巴黎)</option>
+                <option value="SE">🇸🇪 瑞典 (SE / 斯德哥尔摩)</option>
+                <option value="FI">🇫🇮 芬兰 (FI / 赫尔辛基)</option>
+                <option value="PL">🇵🇱 波兰 (PL / 华沙)</option>
+                <option value="CH">🇨🇭 瑞士 (CH / 苏黎世)</option>
+                <option value="IT">🇮🇹 意大利 (IT / 米兰·罗马)</option>
+                <option value="ES">🇪🇸 西班牙 (ES / 马德里)</option>
+                <option value="AU,NZ">🇦🇺 大洋洲 (澳大利亚/新西兰)</option>
+                <option value="BR">🇧🇷 巴西 / 南美 (BR)</option>
+                <option value="AE,TR">🌍 中东 (阿联酋/土耳其)</option>
               </select>
             </div>
 
@@ -684,8 +710,8 @@
             <button type="button" onclick="copyProxyList('ip_only')" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition cursor-pointer">
               📋 一键复制纯 IP（不带端口）
             </button>
-            <button type="button" onclick="copyProxyList('cfpilot')" class="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold transition cursor-pointer">
-              🚀 复制 CFPilot 节点格式
+            <button type="button" onclick="copyProxyList('remark')" class="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold transition cursor-pointer">
+              🚀 复制带备注格式
             </button>
           </div>
         </div>
@@ -720,13 +746,13 @@
 
     </div> <!-- /panel-proxyip -->
 
-    <!-- 优选域名测速模块面板（适配 CFPilot 自定义优选域名库） -->
+    <!-- 优选域名测速模块面板（适用于所有 CF 节点项目） -->
     <div id="panel-domain" class="space-y-6 hidden">
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-5">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
           <div>
             <h2 class="text-sm font-bold text-slate-900">🌐 Cloudflare 优选域名并发测速</h2>
-            <p class="text-[11px] text-slate-400 mt-0.5">拉取活跃公共优选域名（或手填自定义域名），实测 TLS 延迟、真实机房、下载速度与 Gemini 解锁，一键贴入 CFPilot「自定义优选域名库」</p>
+            <p class="text-[11px] text-slate-400 mt-0.5">拉取活跃公共优选域名（或手填自定义域名），实测 TLS 延迟、真实机房、下载速度与 Gemini 解锁，一键复制适配各类 CF 节点项目</p>
           </div>
         </div>
 
@@ -735,14 +761,25 @@
             <label class="text-xs font-semibold text-slate-700">目标地区过滤</label>
             <select id="domain-region" class="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 bg-white focus:border-sky-500 outline-none">
               <option value="ALL" selected>🌐 全球不限（按速度排序）</option>
-              <option value="SJC,LAX,SFO,SEA">🇺🇸 美西 (SJC/LAX/SFO/SEA)</option>
-              <option value="US">🇺🇸 美国全境 (US)</option>
+              <option value="JP,HK,SG,KR,TW">🌏 亚太热门 (日/港/新/韩/台)</option>
               <option value="JP">🇯🇵 日本 (JP)</option>
               <option value="SG">🇸🇬 新加坡 (SG)</option>
+              <option value="HK">🇭🇰 香港 (HK)</option>
               <option value="KR">🇰🇷 韩国 (KR)</option>
               <option value="TW">🇹🇼 台湾 (TW)</option>
-              <option value="HK">🇭🇰 香港 (HK)</option>
-              <option value="DE,GB,NL,FR">🇪🇺 欧洲 (德/英/荷/法)</option>
+              <option value="IN">🇮🇳 印度 (IN)</option>
+              <option value="SJC,LAX,SFO,SEA">🇺🇸 美西 (SJC/LAX/SFO/SEA)</option>
+              <option value="US">🇺🇸 美国全境 (US)</option>
+              <option value="CA">🇨🇦 加拿大 (CA)</option>
+              <option value="DE,GB,NL,FR,SE,FI,PL,CH,IT,ES">🇪🇺 欧洲全境 (德/英/荷/法/北欧等)</option>
+              <option value="DE">🇩🇪 德国 (DE)</option>
+              <option value="GB">🇬🇧 英国 (GB)</option>
+              <option value="NL">🇳🇱 荷兰 (NL)</option>
+              <option value="FR">🇫🇷 法国 (FR)</option>
+              <option value="SE,FI,PL,CH">🇪🇺 北欧 / 中欧 (瑞/芬/波/瑞士)</option>
+              <option value="IT,ES">🇪🇺 南欧 (意大利/西班牙)</option>
+              <option value="AU,NZ">🇦🇺 大洋洲 (澳大利亚/新西兰)</option>
+              <option value="BR">🇧🇷 巴西 / 南美 (BR)</option>
             </select>
           </div>
           <div class="space-y-1.5">
@@ -791,7 +828,7 @@
             <span id="domain-count-badge" class="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 text-xs mono font-semibold border border-sky-200">0 个就绪</span>
           </h3>
           <button type="button" onclick="copyDomainList()" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition cursor-pointer">
-            📋 一键复制纯域名（贴入 CFPilot 域名库）
+            📋 一键复制纯域名（每行一个）
           </button>
         </div>
         <div class="overflow-x-auto">
@@ -1182,32 +1219,6 @@
       });
     }
 
-    function exportFile(format) {
-      if (!cachedResults || cachedResults.length === 0) {
-        showToast('暂无结果可导出', true);
-        return;
-      }
-      if (format === 'csv') {
-        let csvContent = "IP 地址,端口,机房代码,机房名称,平均延迟(ms),丢包率,实测速度(MB/s)\n";
-        cachedResults.forEach(r => {
-          const coloName = COLO_MAP[r.colo]?.name || r.colo;
-          csvContent += `"${r.ip}","${currentPort}","${r.colo}","${coloName}","${r.delay}","${r.loss}","${r.speed}"\n`;
-        });
-        downloadBlob(csvContent, 'cf_pure_nodes.csv', 'text/csv;charset=utf-8;');
-      }
-    }
-
-    function downloadBlob(content, filename, contentType) {
-      const blob = new Blob(["\ufeff" + content], { type: contentType });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
-      showToast(`文件已导出: ${filename}`);
-    }
-
     function filterResults() {
       const kw = document.getElementById('filter-input').value.trim().toLowerCase();
       if (!rawAllResults || rawAllResults.length === 0) return;
@@ -1313,18 +1324,20 @@
 
     function toggleProxySrc(mode) {
       proxySrcMode = mode;
+      const activeCls = "cursor-pointer border border-emerald-500 bg-emerald-50/40 rounded-xl p-4 flex items-start space-x-3 transition proxy-src-card";
+      const idleCls = "cursor-pointer border border-slate-200 bg-white hover:bg-slate-50 rounded-xl p-4 flex items-start space-x-3 transition proxy-src-card";
       const cardCloud = document.getElementById('card-src-cloud');
+      const cardDomains = document.getElementById('card-src-domains');
       const cardCustom = document.getElementById('card-src-custom');
       const customBox = document.getElementById('proxyip-custom-box');
 
-      if (mode === 'cloud') {
-        cardCloud.className = "cursor-pointer border border-emerald-500 bg-emerald-50/40 rounded-xl p-4 flex items-start space-x-3 transition proxy-src-card";
-        cardCustom.className = "cursor-pointer border border-slate-200 bg-white hover:bg-slate-50 rounded-xl p-4 flex items-start space-x-3 transition proxy-src-card";
-        customBox.classList.add('hidden');
-      } else {
-        cardCustom.className = "cursor-pointer border border-emerald-500 bg-emerald-50/40 rounded-xl p-4 flex items-start space-x-3 transition proxy-src-card";
-        cardCloud.className = "cursor-pointer border border-slate-200 bg-white hover:bg-slate-50 rounded-xl p-4 flex items-start space-x-3 transition proxy-src-card";
+      cardCloud.className = (mode === 'cloud') ? activeCls : idleCls;
+      if (cardDomains) cardDomains.className = (mode === 'domains') ? activeCls : idleCls;
+      cardCustom.className = (mode === 'custom') ? activeCls : idleCls;
+      if (mode === 'custom') {
         customBox.classList.remove('hidden');
+      } else {
+        customBox.classList.add('hidden');
       }
     }
 
@@ -1375,6 +1388,7 @@
       const custom_ips = (proxySrcMode === 'custom') ? document.getElementById('proxyip-custom-input').value.trim() : '';
 
       const payload = {
+        source_type: proxySrcMode,
         region: region,
         port: port,
         sample_count: sample_count,
@@ -1533,9 +1547,12 @@
           <tr class="hover:bg-slate-50/80 transition-colors">
             <td class="py-3 px-3 text-center font-mono text-slate-400 text-xs font-semibold">${idx + 1}</td>
             <td class="py-3 px-3">
-              <div class="flex items-center">
-                <span class="mono font-bold text-slate-900">${item.ip}</span>
-                ${typeBadge}
+              <div class="flex flex-col">
+                <div class="flex items-center">
+                  <span class="mono font-bold text-slate-900">${item.domain || item.ip}</span>
+                  ${typeBadge}
+                </div>
+                ${item.domain ? `<span class="mono text-[10px] text-slate-400">${item.ip}</span>` : ''}
               </div>
             </td>
             <td class="py-3 px-3 mono text-slate-600">${item.port}</td>
@@ -1556,8 +1573,8 @@
             </td>
             <td class="py-3 px-3">${speedHtml}</td>
             <td class="py-3 px-3 text-right space-x-1.5">
-              <button onclick="copySingleProxy('${item.ip}')" class="px-2 py-1 rounded-lg border border-slate-200 hover:border-emerald-500 hover:text-emerald-600 text-slate-600 text-xs font-medium transition cursor-pointer">
-                复制 IP
+              <button onclick="copySingleProxy('${item.domain || item.ip}')" class="px-2 py-1 rounded-lg border border-slate-200 hover:border-emerald-500 hover:text-emerald-600 text-slate-600 text-xs font-medium transition cursor-pointer">
+                ${item.domain ? '复制域名' : '复制 IP'}
               </button>
             </td>
           </tr>
@@ -1565,9 +1582,9 @@
       }).join('');
     }
 
-    function copySingleProxy(ipOnly) {
-      navigator.clipboard.writeText(ipOnly).then(() => {
-        showToast(`已复制纯 IP: ${ipOnly}`);
+    function copySingleProxy(val) {
+      navigator.clipboard.writeText(val).then(() => {
+        showToast(`已复制: ${val}`);
       });
     }
 
@@ -1578,17 +1595,17 @@
       }
       let text = '';
       if (format === 'ip_only' || format === 'raw') {
-        text = cachedProxyResults.map(r => `${r.ip}`).join('\n');
-      } else if (format === 'cfpilot' || format === 'edgetunnel') {
+        text = cachedProxyResults.map(r => `${r.domain || r.ip}`).join('\n');
+      } else if (format === 'remark') {
         text = cachedProxyResults.map(r => {
           const sp = parseFloat(r.speed_mbps || 0);
           const spTag = sp > 0 ? ` ${sp.toFixed(1)}MB/s` : '';
-          return `${r.ip}:${r.port}#${r.loc}-${r.colo}[${r.total_delay}ms${spTag}]`;
+          return `${r.domain || r.ip}:${r.port}#${r.loc}-${r.colo}[${r.total_delay}ms${spTag}]`;
         }).join('\n');
       }
 
       navigator.clipboard.writeText(text).then(() => {
-        const label = (format === 'ip_only' || format === 'raw') ? '纯 IP（不带端口）' : 'CFPilot 节点格式';
+        const label = (format === 'ip_only' || format === 'raw') ? '纯地址（不带端口）' : '带备注格式';
         showToast(`成功复制 ${cachedProxyResults.length} 个反代节点 (${label})！`);
       });
     }
@@ -1693,7 +1710,7 @@
       }
       const text = cachedDomainResults.map(r => r.domain).join('\n');
       navigator.clipboard.writeText(text).then(() => {
-        showToast(`已复制 ${cachedDomainResults.length} 个优选域名，可直接贴入 CFPilot 自定义域名库！`);
+        showToast(`已复制 ${cachedDomainResults.length} 个优选域名，可直接贴入各类 CF 节点面板！`);
       });
     }
   </script>

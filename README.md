@@ -1,12 +1,12 @@
 <div align="center">
   <img src="./assets/logo.jpg" alt="CF-Pulse Logo" width="108" height="108" style="border-radius: 24px;" />
   <h1>CF-Pulse</h1>
-  <p><strong>专为 Cloudflare 节点与 CFPilot 打造的极速入口优选、多国 ProxyIP 筛选与优选域名测速工具</strong></p>
+  <p><strong>适用于所有 Cloudflare 节点项目的极速入口优选、多国 ProxyIP 筛选与优选域名测速工具</strong></p>
 
   <p>
     <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Android%20Termux-0EA5E9?style=flat-square" alt="Platform" />
     <img src="https://img.shields.io/badge/Workflow-纯内存零文件留存-10B981?style=flat-square" alt="Zero Footprint" />
-    <img src="https://img.shields.io/badge/CFPilot-原生格式适配-F59E0B?style=flat-square" alt="CFPilot Ready" />
+    <img src="https://img.shields.io/badge/Cloudflare-全系列节点项目通用-F59E0B?style=flat-square" alt="Universal CF" />
     <img src="https://img.shields.io/badge/Gemini-实时穿透验真-6366F1?style=flat-square" alt="Gemini Check" />
     <img src="https://img.shields.io/badge/License-MIT-64748B?style=flat-square" alt="MIT License" />
   </p>
@@ -18,7 +18,7 @@
 ---
 
 **告别卡顿、Error 1000 报错与「假活 / Gemini 不可用」节点！**  
-如果你在使用 **CFPilot**、VLESS-Worker、Pages 等 Cloudflare 代理节点，**CF-Pulse** 将 **CDN 边缘优选**、**多国分地区 ProxyIP 优选** 与 **优选域名测速** 浓缩进一个极简纯内存 Web 控制台——**测完即复制、零文档留存、无冗余面板**，macOS 电脑与 Android 手机双端原生开箱即用。
+只要涉及 **Cloudflare 代理节点**（无论是 Workers、Pages、VLESS/Trojan 节点面板、还是自建 Argo 隧道等各类 CF 项目，全部通用），**CF-Pulse** 都能将 **CDN 边缘优选**、**多国分地区 ProxyIP 优选** 与 **优选域名测速** 浓缩进一个极简纯内存 Web 控制台——**测完即复制、零文档留存、无冗余面板**，macOS 电脑与 Android 手机双端原生开箱即用。
 
 ---
 
@@ -26,9 +26,9 @@
 
 | 模块 | 核心作用 | 亮点特性 |
 | :--- | :--- | :--- |
-| **⚡ CDN 边缘节点优选** | 测出你当前宽带到 Cloudflare 最快、零丢包的入口 IP | 支持 CF 官方库 + 非 CF 第三方反代库 + 家宽过滤；**内置 Gemini 实测过滤**；一键复制 **CFPilot 手动静态节点格式** |
-| **🛡️ ProxyIP 智能优选** | 精准挑出新加坡/日本/香港/韩国/台湾/美欧高可用反代出口 | 接入 **4800+ 活跃多源分国库**（`bestcf` 分国库 + `cmliu` 国标库 + `CFPilot` 官方双通池 + `xgonce`），**复制纯 IP 不带端口** |
-| **🌐 优选域名测速** | 并发实测公开/自定义优选域名的延迟、真实机房与速度 | 自动拉取 `bestcf` 在线域名库 + 内置精选域名，支持 **Gemini 穿透验真**，一键复制纯域名贴入 CFPilot 自定义域名库 |
+| **⚡ CDN 边缘节点优选** | 测出你当前宽带到 Cloudflare 最快、零丢包的入口 IP | 支持 CF 官方库 + 非 CF 第三方反代库 + 家宽过滤；**内置 Gemini 实测过滤**；支持纯 IP / `IP:端口` / 带备注通用格式一键复制 |
+| **🛡️ ProxyIP 智能优选** | 精准挑出新加坡/日本/香港/韩国/台湾/美欧高可用反代出口 | 接入 **4800+ 活跃多源分国库**（`bestcf` 分国库 + `cmliu` 国标库 + 社区实测双通池 + `xgonce`），**复制纯 IP 不带端口** |
+| **🌐 优选域名测速** | 并发实测公开/自定义优选域名的延迟、真实机房与速度 | 自动拉取 `bestcf` 在线域名库 + 内置精选域名，支持 **Gemini 穿透验真**，一键复制纯域名，适用于各类 CF 节点面板 |
 
 > **纯净无留存原则**：测速过程产生的临时文件在内存解析完毕后立即销毁，日志不刷「已写入文件」提示，界面移除 CSV 导出按钮，全程**即测即复制、零磁盘残留**。
 
@@ -46,12 +46,12 @@
       ├─── 访问普通站点 (Google / Gemini / GitHub) ──► 【CF 原生出口 IP】
       │                                                  (可开启 Gemini 实测过滤剔除风控/送中 IP)
       └─── 访问 CF 托管站点 (Discord / CF CDN)     ──► 【ProxyIP 反代出口 IP】
-                                                         (多国精准直拉，复制纯 IP 填进 CFPilot 反代池)
+                                                         (多国精准直拉，复制纯 IP 填进各类节点反代池)
 ```
 
 ### ✨ 关于 Gemini / Antigravity 实测过滤
 - **最新地区政策同步**：已同步 2026 年 12 月最新政策，**放行香港 (`HKG`) 与澳门 (`MFM`)**，仅拦截真正不支持的受限地区（如 `CN / RU / BY / KP / IR` 等）。
-- **不止看国家码，更能真实穿透验真**：在终端配置本机专属文件 `~/.cf-pulse-cfpilot.json`（权限 `600`，不进仓库）后，CF-Pulse 会通过你的 CFPilot 数据面走真实 VLESS-WS 隧道直连 `gemini.google.com`，当场踢掉被 Google 风控或送中的「假美区」IP：
+- **不止看国家码，更能真实穿透验真**：在终端配置本机专属文件 `~/.cf-pulse-cfpilot.json`（权限 `600`，不进仓库）后，CF-Pulse 会通过你的任意 VLESS-WS 节点走真实隧道直连 `gemini.google.com`，当场踢掉被 Google 风控或送中的「假美区」IP：
   ```json
   {"host": "你的数据面域名", "path": "/你的WS路径", "uuid": "你的UUID"}
   ```
