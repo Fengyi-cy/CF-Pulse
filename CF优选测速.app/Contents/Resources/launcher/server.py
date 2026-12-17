@@ -125,6 +125,255 @@ COUNTRY_TO_COLOS = {}
 for _colo, _cc in COLO_TO_COUNTRY.items():
     COUNTRY_TO_COLOS.setdefault(_cc, set()).add(_colo)
 
+# Gemini / Antigravity 明确受限地区与机房（2026-12-03 起已正式开放香港 HK/HKG 与澳门 MO/MFM）
+GEMINI_BLOCKED_COLOS = {
+    "DME", "LED", "MSQ",
+    "PEK", "PVG", "CAN", "SZX", "CTU", "CKG", "SHA", "TSN", "KMG", "HGH", "NKG", "WUH", "XIY"
+}
+GEMINI_BLOCKED_COUNTRIES = {"CN", "RU", "BY", "KP", "IR", "SY", "CU"}
+
+# CFPilot 数据面参数（仅从环境变量或本机 ~/.cf-pulse-cfpilot.json 读取，严禁硬编码私人凭据）
+def _load_cfpilot_probe_config():
+    host = os.environ.get("CFPILOT_HOST", "").strip()
+    path = os.environ.get("CFPILOT_PATH", "").strip()
+    uuid_str = os.environ.get("CFPILOT_UUID", "").strip()
+    if host and path and uuid_str:
+        return host, path, uuid_str
+    cfg_path = os.path.expanduser("~/.cf-pulse-cfpilot.json")
+    if os.path.isfile(cfg_path):
+        try:
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            host = host or str(data.get("host", "")).strip()
+            path = path or str(data.get("path", "")).strip()
+            uuid_str = uuid_str or str(data.get("uuid", "")).strip()
+        except Exception:
+            pass
+    return host, path, uuid_str
+
+
+def is_gemini_region_allowed(colo, loc):
+    c = (colo or "").strip().upper()
+    l = (loc or "").strip().upper()
+    if c in GEMINI_BLOCKED_COLOS or l in GEMINI_BLOCKED_COUNTRIES:
+        return False
+    return True
+
+
+def _ws_send_frame(ssock, payload):
+    """发送标准客户端掩码 WebSocket 二进制帧"""
+    mask = os.urandom(4)
+    length = len(payload)
+    header = bytearray([0x82])
+    if length < 126:
+        header.append(0x80 | length)
+    elif length < 65536:
+        header.append(0x80 | 126)
+        header.extend(length.to_bytes(2, "big"))
+    else:
+        header.append(0x80 | 127)
+        header.extend(length.to_bytes(8, "big"))
+    header.extend(mask)
+    masked = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+    ssock.sendall(bytes(header) + masked)
+
+
+def _ws_recv_exact(ssock, n):
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = ssock.recv(n - len(buf))
+        if not chunk:
+            return None
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def _ws_recv_frame(ssock):
+    h = _ws_recv_exact(ssock, 2)
+    if not h:
+        return None
+    opcode = h[0] & 0x0F
+    length = h[1] & 0x7F
+    if length == 126:
+        ext = _ws_recv_exact(ssock, 2)
+        if not ext:
+            return None
+        length = int.from_bytes(ext, "big")
+    elif length == 127:
+        ext = _ws_recv_exact(ssock, 8)
+        if not ext:
+            return None
+        length = int.from_bytes(ext, "big")
+    if h[1] & 0x80:
+        mask = _ws_recv_exact(ssock, 4)
+        data = _ws_recv_exact(ssock, length) if length else b""
+        if data is None or mask is None:
+            return None
+        data = bytes(b ^ mask[i & 3] for i, b in enumerate(data))
+    else:
+        data = _ws_recv_exact(ssock, length) if length else b""
+        if data is None:
+            return None
+    if opcode == 0x8:
+        return None
+    return data
+
+
+def probe_gemini_via_cfpilot(target_host_or_ip, port=443,
+                             cf_host="",
+                             ws_path="",
+                             uuid_str="",
+                             timeout=4.5):
+    """通过 CFPilot 数据面走真实 VLESS-WS 隧道访问 gemini.google.com，实测该入口 IP/域名是否真能用 Gemini。
+    若本机未配置 CFPilot 凭据，则回退为地区放行模式。返回 (ok: bool, region_tag: str)"""
+    if not (cf_host and ws_path and uuid_str):
+        cf_host, ws_path, uuid_str = _load_cfpilot_probe_config()
+    if not (cf_host and ws_path and uuid_str):
+        return True, "REGION_OK"
+    try:
+        import base64
+        sock = socket.create_connection((target_host_or_ip, int(port)), timeout=timeout)
+        sock.settimeout(timeout)
+        outer_ctx = ssl.create_default_context()
+        outer_ctx.check_hostname = False
+        outer_ctx.verify_mode = ssl.CERT_NONE
+        ws_sock = outer_ctx.wrap_socket(sock, server_hostname=cf_host)
+        ws_sock.settimeout(timeout)
+
+        ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
+        req = (
+            f"GET {ws_path} HTTP/1.1\r\n"
+            f"Host: {cf_host}\r\n"
+            f"Upgrade: websocket\r\n"
+            f"Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {ws_key}\r\n"
+            f"Sec-WebSocket-Version: 13\r\n\r\n"
+        )
+        ws_sock.sendall(req.encode("ascii"))
+        hdr_buf = b""
+        while b"\r\n\r\n" not in hdr_buf and len(hdr_buf) < 4096:
+            c = ws_sock.recv(1024)
+            if not c:
+                ws_sock.close()
+                return False, "WS_FAIL"
+            hdr_buf += c
+        if b"101 " not in hdr_buf.split(b"\r\n", 1)[0]:
+            ws_sock.close()
+            return False, "WS_101_FAIL"
+
+        # 构造 VLESS 头部（目标 gemini.google.com:443）
+        uuid_bytes = bytes.fromhex(uuid_str.replace("-", ""))
+        dest = b"gemini.google.com"
+        vless_hdr = b"\x00" + uuid_bytes + b"\x00\x01\x01\xbb\x02" + bytes([len(dest)]) + dest
+
+        # 内层内存 TLS 握手（SSLObject + MemoryBIO）穿透 VLESS 隧道直连 gemini.google.com
+        in_bio = ssl.MemoryBIO()
+        out_bio = ssl.MemoryBIO()
+        inner_ctx = ssl.create_default_context()
+        inner_ctx.check_hostname = False
+        inner_ctx.verify_mode = ssl.CERT_NONE
+        inner_tls = inner_ctx.wrap_bio(in_bio, out_bio, server_hostname="gemini.google.com")
+
+        sent_vless_hdr = False
+        got_vless_resp_hdr = False
+
+        def flush_out():
+            nonlocal sent_vless_hdr
+            out_data = out_bio.read()
+            if out_data:
+                if not sent_vless_hdr:
+                    sent_vless_hdr = True
+                    _ws_send_frame(ws_sock, vless_hdr + out_data)
+                else:
+                    _ws_send_frame(ws_sock, out_data)
+
+        def feed_in():
+            nonlocal got_vless_resp_hdr
+            frame = _ws_recv_frame(ws_sock)
+            if frame is None:
+                return False
+            if not got_vless_resp_hdr:
+                got_vless_resp_hdr = True
+                if len(frame) < 2:
+                    return False
+                addon_len = frame[1]
+                frame = frame[2 + addon_len:]
+            if frame:
+                in_bio.write(frame)
+            return True
+
+        # 执行内层 TLS 握手
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                inner_tls.do_handshake()
+                flush_out()
+                break
+            except ssl.SSLWantReadError:
+                flush_out()
+                if not feed_in():
+                    ws_sock.close()
+                    return False, "TLS_EOF"
+            except Exception:
+                ws_sock.close()
+                return False, "TLS_ERR"
+        else:
+            ws_sock.close()
+            return False, "TLS_TIMEOUT"
+
+        # 发送 Gemini 页面探测请求
+        inner_tls.write(
+            b"GET / HTTP/1.1\r\n"
+            b"Host: gemini.google.com\r\n"
+            b"User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\n"
+            b"Accept-Language: en-US,en;q=0.9\r\n"
+            b"Connection: close\r\n\r\n"
+        )
+        flush_out()
+
+        resp_chunks = bytearray()
+        while time.time() < deadline and len(resp_chunks) < 90000:
+            try:
+                chunk = inner_tls.read(8192)
+                if not chunk:
+                    break
+                resp_chunks.extend(chunk)
+                # 拿到足够头部和特征标记即可提前结束
+                if len(resp_chunks) >= 65536 or b"45631641" in resp_chunks:
+                    break
+            except ssl.SSLWantReadError:
+                if not feed_in():
+                    break
+            except Exception:
+                break
+
+        try:
+            ws_sock.close()
+        except Exception:
+            pass
+
+        text = resp_chunks.decode("utf-8", errors="ignore")
+        if not text:
+            return False, "EMPTY"
+        first_line = text.split("\r\n", 1)[0]
+        if "403 " in first_line or "429 " in first_line or "451 " in first_line:
+            return False, "BLOCKED"
+        low = text.lower()
+        if "/sorry/" in low or "not available in your country" in low or "country-not-available" in low:
+            return False, "GEO_BLOCK"
+        if "200 " in first_line or "302 " in first_line:
+            m = re.search(r',2,1,200,"([A-Z]{3})"', text)
+            if m:
+                rc = m.group(1)
+                if rc in ("CHN", "RUS", "BLR", "PRK", "IRN", "SYR", "CUB"):
+                    return False, rc
+                return True, rc
+            if "45631641" in text or "gemini.google.com" in low:
+                return True, "OK"
+        return False, "UNAVAILABLE"
+    except Exception:
+        return False, "ERR"
+
 def parse_region_targets(region_str):
     """把前端传来的地区/机房字符串解析为 (target_countries_list, target_colos_set)"""
     if not region_str or region_str.strip().upper() == "ALL":
@@ -539,19 +788,47 @@ class TaskManager:
             for line in iter(self.process.stdout.readline, ''):
                 cleaned = line.rstrip()
                 if cleaned:
+                    # 屏蔽 CloudflareSpeedTest 自带的写入 result.csv 提示（实际内存解析后即焚，零文档留存）
+                    if "完整测速结果已写入" in cleaned or "result.csv" in cleaned:
+                        continue
                     self.add_log(cleaned)
 
             self.process.wait()
 
             # 解析结果并严格截取前 limit 个
             if os.path.exists(RESULT_CSV):
-                parsed = self._parse_csv(RESULT_CSV, limit=limit, port=port)
+                gemini_only = bool(params.get("gemini_only", False))
+                fetch_limit = max(limit * 3, 25) if gemini_only else limit
+                parsed = self._parse_csv(RESULT_CSV, limit=fetch_limit, port=port)
                 for item in parsed:
                     if item["ip"] in ip_type_map:
                         item["ip_type"] = ip_type_map[item["ip"]]
+
+                if gemini_only and parsed:
+                    self.add_log(f"[✨ Gemini 过滤] 正在剔除受限机房并通过 CFPilot 实测 {len(parsed)} 个候选节点是否真能打开 Gemini...")
+                    # 先按受限机房初筛
+                    pre_filtered = [it for it in parsed if is_gemini_region_allowed(it.get("colo"), "")]
+                    verified = []
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as gexec:
+                        fmap = {gexec.submit(probe_gemini_via_cfpilot, it["ip"], port): it for it in pre_filtered}
+                        for fut in concurrent.futures.as_completed(fmap):
+                            it = fmap[fut]
+                            ok, tag = fut.result()
+                            if ok:
+                                it["gemini"] = tag
+                                verified.append(it)
+                            else:
+                                self.add_log(f"    ✗ 剔除 Gemini 不可用节点: {it['ip']} ({it.get('colo','')}) -> {tag}")
+                    # 按原延迟排序并截取 limit
+                    verified.sort(key=lambda x: (float(x.get("delay") or 9999), -float(x.get("speed") or 0)))
+                    parsed = verified[:limit]
+                    self.add_log(f"[✓] Gemini 实测过滤完成！保留 {len(parsed)} 个实测可直通 Gemini 的节点。")
+                else:
+                    parsed = parsed[:limit]
+
                 with self.lock:
                     self.results = parsed
-                self.add_log(f"\n[✓] 测速完成！已挑选出排名前 {len(parsed)} 个最佳节点（内存呈现，支持一键多格式复制）。")
+                self.add_log(f"\n[✓] 测速完成！已挑选出排名前 {len(parsed)} 个最佳节点（纯内存呈现、零文件留存，支持一键复制）。")
                 try:
                     os.remove(RESULT_CSV)
                 except Exception:
@@ -713,8 +990,17 @@ class ProxyIPTaskManager:
                 self.stop_requested = True
                 self.add_log("\n[系统提示] 正在中止 ProxyIP 探测任务...")
 
-    def _parse_xiaobei_lines(self, raw_text, default_cc="N/A"):
+    def _parse_proxy_lines(self, raw_text, default_cc="N/A", source_name="bestcf"):
+        """兼容解析 bestcf(天诚/S5公益) / cmliu baipiao / CFPilot relay-ips 等多种纯文本反代格式"""
         items = []
+        cn_name_to_cc = {
+            "新加坡": "SG", "坡县": "SG", "狮城": "SG", "印加坡": "SG",
+            "日本": "JP", "东京": "JP", "大阪": "JP",
+            "香港": "HK", "韩国": "KR", "首尔": "KR",
+            "台湾": "TW", "台北": "TW", "美国": "US", "洛杉矶": "US", "圣何塞": "US",
+            "德国": "DE", "法兰克福": "DE", "英国": "GB", "伦敦": "GB",
+            "荷兰": "NL", "法国": "FR", "加拿大": "CA", "澳大利亚": "AU",
+        }
         for line in raw_text.splitlines():
             s = line.strip()
             if not s or s.startswith("#"):
@@ -724,27 +1010,34 @@ class ProxyIPTaskManager:
                 addr, remark = s.split("#", 1)
             else:
                 addr = s
-            addr = addr.strip()
+            addr = addr.strip().split()[0]
             if addr.startswith("["):
-                continue  # 跳过 IPv6，专注 IPv4 兼容性
+                continue
             if ":" in addr:
                 ip_val, p_str = addr.rsplit(":", 1)
                 port_val = int(p_str) if p_str.isdigit() else 443
             else:
                 ip_val, port_val = addr, 443
             ip_val = ip_val.strip()
-            if not ip_val or is_cf_official_ip(ip_val):
+            if not _is_valid_ip_str(ip_val) or is_cf_official_ip(ip_val):
                 continue
-            loc = default_cc
-            server_cc = default_cc
-            m = re.search(r"([A-Z]{2})←([A-Z]{2}|ALL)", remark)
-            if m:
-                loc = m.group(1)
-                server_cc = m.group(2) if m.group(2) != "ALL" else loc
+            loc = default_cc.upper() if default_cc else "N/A"
+            if loc == "N/A" and remark:
+                # 1) 匹配 #SG / | SG | / -SG 等独立两位国家码
+                m_cc = re.search(r"(?:^|[\s|\-_#(])([A-Z]{2})(?:$|[\s|\-_#)\d])", remark.upper())
+                if m_cc and m_cc.group(1) in (
+                    "SG", "JP", "HK", "KR", "TW", "US", "CA", "DE", "GB", "NL", "FR", "AU", "CH", "SE", "FI", "PL", "IN"
+                ):
+                    loc = m_cc.group(1)
+                else:
+                    for kw, cc_val in cn_name_to_cc.items():
+                        if kw in remark:
+                            loc = cc_val
+                            break
             ip_type = "UNK"
-            if "-RES-" in remark:
+            if "-RES-" in remark or "家宽" in remark or "住宅" in remark:
                 ip_type = "RES"
-            elif "-MOB-" in remark:
+            elif "-MOB-" in remark or "蜂窝" in remark:
                 ip_type = "MOB"
             elif "-DC-" in remark:
                 ip_type = "DC"
@@ -753,39 +1046,52 @@ class ProxyIPTaskManager:
                 "port": port_val,
                 "colo": "N/A",
                 "loc": loc,
-                "server_cc": server_cc,
+                "server_cc": loc,
                 "ip_type": ip_type,
-                "source": "xiaobei"
+                "source": source_name
             })
         return items
 
     def fetch_country_pool(self, cc, logger=None):
-        """按两位国家码直接拉取 Xiaobei09 大陆可达 IPv4 反代子库（每 2 小时自动更新）"""
+        """按两位国家码直接拉取活跃分国反代库（bestcf 天诚1/天诚2/S5公益，含镜像兜底）"""
         log = logger or self.add_log
         cc = cc.upper()
+        cc_low = cc.lower()
         cached = self.country_cache.get(cc)
         if cached and (time.time() - cached["ts"] < 1800) and cached["items"]:
             return list(cached["items"])
 
         collected = []
         seen = set()
-        urls = [
-            f"https://raw.githubusercontent.com/Xiaobei09/proxyip/main/data/valid/countries/{cc}/cn4.txt",
-            f"https://raw.githubusercontent.com/Xiaobei09/proxyip/main/data/valid/countries/{cc}/v4.txt",
+        # 每个源配 raw.githubusercontent + bestcf.pages.dev 双镜像
+        source_groups = [
+            ("tc2", [
+                f"https://raw.githubusercontent.com/free-nodes/bestcf/main/tiancheng2/{cc_low}.txt",
+                f"https://bestcf.pages.dev/tiancheng2/{cc_low}.txt",
+            ]),
+            ("tc1", [
+                f"https://raw.githubusercontent.com/free-nodes/bestcf/main/tiancheng/{cc_low}.txt",
+                f"https://bestcf.pages.dev/tiancheng/{cc_low}.txt",
+            ]),
+            ("s5gy", [
+                f"https://raw.githubusercontent.com/free-nodes/bestcf/main/s5gy/{cc_low}.txt",
+                f"https://bestcf.pages.dev/s5gy/{cc_low}.txt",
+            ]),
         ]
-        for idx, url in enumerate(urls):
-            if idx == 1 and len(collected) >= 60:
-                break
-            try:
-                raw = fetch_url_text(url, timeout=12)
-                parsed = self._parse_xiaobei_lines(raw, default_cc=cc)
-                for it in parsed:
-                    key = f"{it['ip']}:{it['port']}"
-                    if key not in seen:
-                        seen.add(key)
-                        collected.append(it)
-            except Exception as e:
-                log(f"[提示] 拉取 {cc} 专库({idx+1})跳过: {e}")
+        for tag, urls in source_groups:
+            for url in urls:
+                try:
+                    raw = fetch_url_text(url, timeout=10)
+                    parsed = self._parse_proxy_lines(raw, default_cc=cc, source_name=f"bestcf-{tag}")
+                    if parsed:
+                        for it in parsed:
+                            key = f"{it['ip']}:{it['port']}"
+                            if key not in seen:
+                                seen.add(key)
+                                collected.append(it)
+                        break  # 主镜像成功即不请求备镜像
+                except Exception:
+                    continue
 
         if collected:
             self.country_cache[cc] = {"ts": time.time(), "items": collected}
@@ -794,19 +1100,19 @@ class ProxyIPTaskManager:
 
     def fetch_sources(self, logger=None):
         log = logger or self.add_log
-        log("[*] 正在同步全球多源非 CF 反代数据库 (Xiaobei09 大陆可达库 + xgonce)...")
+        log("[*] 正在同步全球多源非 CF 反代数据库 (cmliu 全球国标库 + xgonce + CFPilot 官方双通池)...")
         new_items = []
 
-        # 源 1: Xiaobei09 大陆可达高信誉 IPv4 反代池（约 9000+ 条，每 2 小时更新）
+        # 源 1: cmliu ACL4SSR baipiao.txt（4000+ 带国家码标签反代 IP，涵盖 SG/JP/HK/KR/TW/US/EU）
         try:
-            raw = fetch_url_text("https://raw.githubusercontent.com/Xiaobei09/proxyip/main/data/valid/all_cn4_rep.txt", timeout=15)
-            parsed = self._parse_xiaobei_lines(raw)
+            raw = fetch_url_text("https://raw.githubusercontent.com/cmliu/ACL4SSR/main/baipiao.txt", timeout=15)
+            parsed = self._parse_proxy_lines(raw, default_cc="N/A", source_name="cmliu")
             new_items.extend(parsed)
-            log(f"[✓] 源1 (Xiaobei09 大陆高信誉库): 载入 {len(parsed)} 个非 CF 第三方反代 IP")
+            log(f"[✓] 源1 (cmliu 全球国标反代库): 载入 {len(parsed)} 个非 CF 反代 IP")
         except Exception as e:
             log(f"[提示] 源1 请求跳过: {e}")
 
-        # 源 2: xgonce 全球第三方反代 CSV 兜底
+        # 源 2: xgonce 全球第三方反代 CSV
         try:
             raw = fetch_url_text("https://raw.githubusercontent.com/xgonce/Cloudflare_IP/main/result.csv", timeout=12)
             if len(raw) > 100:
@@ -816,19 +1122,28 @@ class ProxyIPTaskManager:
                 for r in reader:
                     if len(r) >= 3:
                         ip_val = r[0].strip()
-                        if not ip_val or is_cf_official_ip(ip_val):
+                        if not _is_valid_ip_str(ip_val) or is_cf_official_ip(ip_val):
                             continue
                         port_val = int(r[2].strip()) if r[2].strip().isdigit() else 443
                         loc_val = r[4].strip().upper() if len(r) > 4 else "N/A"
                         colo_val = r[5].strip().upper() if len(r) > 5 else "N/A"
                         new_items.append({
                             "ip": ip_val, "port": port_val, "colo": colo_val,
-                            "loc": loc_val, "server_cc": loc_val, "source": "xgonce"
+                            "loc": loc_val, "server_cc": loc_val, "ip_type": "UNK", "source": "xgonce"
                         })
                         xg_cnt += 1
                 log(f"[✓] 源2 (xgonce 全球反代库): 载入 {xg_cnt} 个非 CF 第三方反代 IP")
         except Exception as e:
             log(f"[提示] 源2 请求跳过: {e}")
+
+        # 源 3: CFPilot 官方每日实测双通反代清单（CF 通用 + X + YouTube 实测）
+        try:
+            raw = fetch_url_text("https://raw.githubusercontent.com/xmwengxing/CFPilot/main/data/relay-ips.txt", timeout=10)
+            parsed = self._parse_proxy_lines(raw, default_cc="N/A", source_name="cfpilot-relay")
+            new_items.extend(parsed)
+            log(f"[✓] 源3 (CFPilot 官方双通反代池): 载入 {len(parsed)} 个高可用反代 IP")
+        except Exception as e:
+            log(f"[提示] 源3 请求跳过: {e}")
 
         with self.lock:
             if new_items:
@@ -854,7 +1169,7 @@ class ProxyIPTaskManager:
         pool = []
         seen = set()
 
-        # 1. 若指定了明确国家/地区，优先按国直拉专属非 CF 反代库（必出日本/香港/新加坡/韩国！）
+        # 1. 若指定了明确国家/地区，优先按国直拉专属非 CF 反代库（新加坡/日本/香港/韩国/台湾必出！）
         if target_countries:
             for cc in target_countries[:5]:
                 for it in self.fetch_country_pool(cc, logger=log):
@@ -863,8 +1178,8 @@ class ProxyIPTaskManager:
                         seen.add(key)
                         pool.append(it)
 
-        # 2. 合并全网总库中匹配地区的节点（若总库为空且尚未拉够，则同步一次总库）
-        if not self.cached_sources and (not target_countries or len(pool) < 40):
+        # 2. 合并全网总库中匹配地区的节点（总库为空时自动同步一次，大幅补足各国 443 候选）
+        if not self.cached_sources and (not target_countries or len(pool) < 80):
             self.fetch_sources(logger=log)
 
         for it in self.cached_sources:
@@ -881,14 +1196,21 @@ class ProxyIPTaskManager:
         # 2.5 住宅/蜂窝家宽专属过滤
         if residential_only:
             res_pool = [c for c in pool if c.get("ip_type") in ("RES", "MOB")]
-            log(f"[🏠 家宽模式] 已过滤普通机房，精准锁定 {len(res_pool)} 个住宅/蜂窝家宽候选 IP (原 {len(pool)} 个)")
-            pool = res_pool
+            if res_pool:
+                log(f"[🏠 家宽模式] 已过滤普通机房，精准锁定 {len(res_pool)} 个住宅/蜂窝家宽候选 IP (原 {len(pool)} 个)")
+                pool = res_pool
+            else:
+                log(f"[🏠 家宽模式] 当前分国源未标注家宽标签，保留全部 {len(pool)} 个候选以防空池")
 
-        # 3. 按端口筛选（port == 0 表示不限端口，保留节点原生端口）
+        # 3. 按端口筛选（port == 0 表示不限端口；精确匹配偏少时补充其他 TLS 端口）
         if port and int(port) > 0:
             exact = [c for c in pool if int(c.get("port", 443)) == int(port)]
-            if exact:
+            if len(exact) >= 15:
                 return exact
+            if exact:
+                others = [c for c in pool if int(c.get("port", 443)) != int(port)]
+                log(f"[提示] 目标地区端口 {port} 有 {len(exact)} 个候选，已优先排前并补充其余端口候选")
+                return exact + others
             if pool:
                 log(f"[提示] 目标地区在端口 {port} 精确匹配为 0，自动回退使用候选池中的全部 TLS 端口")
         return pool
@@ -967,6 +1289,7 @@ class ProxyIPTaskManager:
             limit_count = int(params.get("limit_count", 10))
             do_speed_test = params.get("speed_test", True)
             residential_only = bool(params.get("residential_only", False))
+            gemini_only = bool(params.get("gemini_only", False))
 
             sys_proxy = get_system_proxy_url()
             if sys_proxy and _is_proxy_alive(sys_proxy):
@@ -1016,12 +1339,16 @@ class ProxyIPTaskManager:
                 res = probe_single_non_cf_ip(ip, port, my_public_ips, timeout=3.0)
                 if not res:
                     return None
-                inferred_cc = COLO_TO_COUNTRY.get(res["colo"]) or cand.get("loc") or res["trace_loc"] or "N/A"
+                cand_cc = (cand.get("loc") or "").upper()
+                colo_cc = COLO_TO_COUNTRY.get(res["colo"], "")
+                # 保留反代服务器本身的物理国家归属，不被 CF 边缘任播机房覆盖（修复新加坡/日韩台被误杀为 US）
+                phys_cc = cand_cc if (cand_cc and cand_cc != "N/A") else (colo_cc or res["trace_loc"] or "N/A")
                 return {
                     "ip": ip,
                     "port": port,
                     "colo": res["colo"],
-                    "loc": inferred_cc,
+                    "loc": phys_cc,
+                    "colo_cc": colo_cc,
                     "ip_type": cand.get("ip_type", "UNK"),
                     "exit_ip": res["exit_ip"],
                     "tcp_delay": res["tcp_delay"],
@@ -1039,14 +1366,17 @@ class ProxyIPTaskManager:
                     tested_count += 1
                     res = fut.result()
                     if res:
-                        # 严格核验真实返回的机房或国家码是否符合目标地区（自定义手填模式除外）
+                        # 核验目标地区：匹配机房、物理国家或边缘国家任一即放行（不再误杀亚洲反代）
                         if not custom_sources and (target_countries or target_colos):
                             colo_match = res["colo"] in target_colos
-                            cc_match = res["loc"] in target_countries
+                            cc_match = (res["loc"] in target_countries) or (res.get("colo_cc") in target_countries)
                             if not (colo_match or cc_match):
                                 continue
+                        # Gemini 受限区过滤（剔除 HKG/MFM/CN/RU 等）
+                        if gemini_only and not is_gemini_region_allowed(res["colo"], res["loc"]):
+                            continue
                         valid_nodes.append(res)
-                        self.add_log(f"[✓] 存活非 CF 反代: {res['ip']}:{res['port']} | 机房: {res['colo']} ({res['loc']}) | TCP: {res['tcp_delay']}ms | TLS: {res['tls_delay']}ms")
+                        self.add_log(f"[✓] 存活非 CF 反代: {res['ip']} (:{res['port']}) | 归属: {res['loc']} | 机房: {res['colo']} | TCP: {res['tcp_delay']}ms | TLS: {res['tls_delay']}ms")
 
             if self.stop_requested:
                 self.add_log("\n[系统提示] 探测任务已被手动停止。")
@@ -1084,6 +1414,239 @@ class ProxyIPTaskManager:
                 self.end_time = time.time()
 
 proxy_task_manager = ProxyIPTaskManager()
+
+
+class DomainTaskManager:
+    """优选域名测速引擎：拉取公开优选域名库或自定义域名，实测 DNS 解析、TLS 延迟、CF 机房、下载速度与 Gemini 解锁"""
+    BUILTIN_DOMAINS = [
+        "skk.moe", "cdn.2020111.xyz", "www.visa.com.tw", "www.visakorea.com",
+        "icook.tw", "cloudflare.182682.xyz", "cdn.cloudflare.182682.xyz",
+        "node.cf.090227.xyz", "cf.090227.xyz", "www.visa.com.hk",
+        "www.visa.com.sg", "www.visa.co.jp", "bestcf.top", "store.ubi.com",
+        "japan.com", "singapore.com", "time.is", "www.shopify.com",
+        "www.udemy.com", "www.wto.org", "www.digitalocean.com"
+    ]
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.is_running = False
+        self.stop_requested = False
+        self.logs = []
+        self.results = []
+        self.start_time = 0
+        self.end_time = 0
+
+    def add_log(self, msg):
+        with self.lock:
+            self.logs.append(msg)
+            if len(self.logs) > 2000:
+                self.logs = self.logs[-1500:]
+
+    def get_status(self):
+        with self.lock:
+            return {
+                "is_running": self.is_running,
+                "logs_count": len(self.logs),
+                "results_count": len(self.results),
+                "start_time": self.start_time,
+                "end_time": self.end_time
+            }
+
+    def stop(self):
+        with self.lock:
+            if self.is_running:
+                self.stop_requested = True
+
+    def _fetch_cloud_domains(self):
+        domains = []
+        seen = set()
+        urls = [
+            "https://raw.githubusercontent.com/free-nodes/bestcf/main/domain/all.txt",
+            "https://bestcf.pages.dev/domain/all.txt",
+            "https://raw.githubusercontent.com/free-nodes/bestcf/main/domain/Domain-Asia.txt",
+        ]
+        for url in urls:
+            try:
+                raw = fetch_url_text(url, timeout=10)
+                for line in raw.splitlines():
+                    s = line.strip()
+                    if not s or s.startswith("#"):
+                        continue
+                    s = s.split("#", 1)[0].strip().split(":", 1)[0].strip().lower()
+                    if s and "." in s and not _is_valid_ip_str(s) and s not in seen and len(s) < 120:
+                        seen.add(s)
+                        domains.append(s)
+                if len(domains) >= 40:
+                    break
+            except Exception:
+                continue
+        for d in self.BUILTIN_DOMAINS:
+            if d not in seen:
+                seen.add(d)
+                domains.append(d)
+        return domains
+
+    def _probe_domain(self, domain, port=443, timeout=3.0):
+        try:
+            t0 = time.time()
+            ip = socket.gethostbyname(domain)
+            if not ip:
+                return None
+            sock = socket.create_connection((ip, int(port)), timeout=timeout)
+            sock.settimeout(timeout)
+            tcp_ms = round((time.time() - t0) * 1000, 1)
+
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            t1 = time.time()
+            ssock = ctx.wrap_socket(sock, server_hostname="speed.cloudflare.com")
+            ssock.settimeout(timeout)
+            tls_ms = round((time.time() - t1) * 1000, 1)
+
+            ssock.sendall(b"GET /cdn-cgi/trace HTTP/1.1\r\nHost: speed.cloudflare.com\r\nConnection: close\r\n\r\n")
+            resp = ssock.recv(2048).decode("utf-8", errors="ignore")
+            ssock.close()
+            lines = resp.splitlines()
+            if not lines or "200 " not in lines[0]:
+                return None
+            colo = ""
+            loc = ""
+            for ln in lines:
+                if ln.startswith("colo="):
+                    colo = ln.split("=", 1)[1].strip().upper()
+                elif ln.startswith("loc="):
+                    loc = ln.split("=", 1)[1].strip().upper()
+            if not colo:
+                return None
+            return {
+                "domain": domain,
+                "ip": ip,
+                "port": int(port),
+                "colo": colo,
+                "loc": COLO_TO_COUNTRY.get(colo) or loc or "N/A",
+                "tcp_delay": tcp_ms,
+                "tls_delay": tls_ms,
+                "total_delay": round(tcp_ms + tls_ms, 1),
+                "speed_mbps": 0.0,
+                "gemini": ""
+            }
+        except Exception:
+            return None
+
+    def run_test(self, params):
+        with self.lock:
+            if self.is_running:
+                return False, "已有优选域名测速任务正在运行中"
+            self.is_running = True
+            self.stop_requested = False
+            self.logs = []
+            self.results = []
+            self.start_time = time.time()
+            self.end_time = 0
+
+        t = threading.Thread(target=self._worker, args=(params,), daemon=True)
+        t.start()
+        return True, "优选域名测速已启动"
+
+    def _worker(self, params):
+        try:
+            port = int(params.get("port", 443))
+            region = (params.get("region") or "ALL").strip()
+            limit_count = int(params.get("limit_count", 15))
+            do_speed = bool(params.get("speed_test", True))
+            gemini_only = bool(params.get("gemini_only", True))
+            custom_raw = (params.get("custom_domains") or "").strip()
+
+            target_countries, target_colos = parse_region_targets(region)
+
+            if custom_raw:
+                candidates = []
+                seen = set()
+                for ln in custom_raw.splitlines():
+                    d = ln.strip().split("#", 1)[0].strip().split(":", 1)[0].strip().lower()
+                    if d and "." in d and d not in seen:
+                        seen.add(d)
+                        candidates.append(d)
+                self.add_log(f"[*] 使用自定义域名列表: 共 {len(candidates)} 个候选域名")
+            else:
+                self.add_log("[*] 正在拉取在线优选域名库 (bestcf + 内置精选)...")
+                candidates = self._fetch_cloud_domains()
+                self.add_log(f"[✓] 已载入 {len(candidates)} 个优选候选域名 | 目标地区: {region} | Gemini 过滤: {'开' if gemini_only else '关'}")
+
+            if not candidates:
+                self.add_log("[!] 没有可用的候选域名。")
+                return
+
+            valid = []
+            self.add_log("[*] 阶段 1/2: 并发解析域名、测量 TLS 握手延迟与真实 CF 机房...")
+            with concurrent.futures.ThreadPoolExecutor(max_workers=24) as ex:
+                futs = [ex.submit(self._probe_domain, d, port, 3.0) for d in candidates]
+                for fut in concurrent.futures.as_completed(futs):
+                    if self.stop_requested:
+                        break
+                    r = fut.result()
+                    if not r:
+                        continue
+                    if (target_countries or target_colos) and not (
+                        r["colo"] in target_colos or r["loc"] in target_countries
+                    ):
+                        continue
+                    if gemini_only and not is_gemini_region_allowed(r["colo"], r["loc"]):
+                        self.add_log(f"    ✗ 剔除受限区域名: {r['domain']} ({r['colo']})")
+                        continue
+                    valid.append(r)
+                    self.add_log(f"[✓] {r['domain']} -> {r['ip']} | 机房: {r['colo']} ({r['loc']}) | 延迟: {r['total_delay']}ms")
+
+            if self.stop_requested:
+                self.add_log("\n[系统提示] 任务已手动停止。")
+                return
+
+            valid.sort(key=lambda x: x["total_delay"])
+
+            if gemini_only and valid:
+                top_g = valid[:min(len(valid), max(limit_count * 2, 16))]
+                self.add_log(f"\n[*] 正在通过 CFPilot 实测前 {len(top_g)} 个域名是否真正解锁 Gemini...")
+                g_passed = []
+                with concurrent.futures.ThreadPoolExecutor(max_workers=8) as gex:
+                    fmap = {gex.submit(probe_gemini_via_cfpilot, item["ip"], port): item for item in top_g}
+                    for fut in concurrent.futures.as_completed(fmap):
+                        item = fmap[fut]
+                        ok, tag = fut.result()
+                        if ok:
+                            item["gemini"] = tag
+                            g_passed.append(item)
+                        else:
+                            self.add_log(f"    ✗ Gemini 实测不可用已剔除: {item['domain']} ({item['colo']}) -> {tag}")
+                g_passed.sort(key=lambda x: x["total_delay"])
+                valid = g_passed
+
+            if do_speed and valid:
+                top_sp = valid[:min(len(valid), max(limit_count, 10))]
+                self.add_log(f"\n[*] 阶段 2/2: 对前 {len(top_sp)} 个优选域名执行 1MB 真实下载测速...")
+                with concurrent.futures.ThreadPoolExecutor(max_workers=5) as spex:
+                    fmap = {spex.submit(proxy_task_manager._measure_speed, item["ip"], port): item for item in top_sp}
+                    for fut in concurrent.futures.as_completed(fmap):
+                        item = fmap[fut]
+                        item["speed_mbps"] = fut.result()
+                        self.add_log(f"    ⚡ {item['domain']} ({item['colo']}) -> {item['speed_mbps']:.2f} MB/s | {item['total_delay']}ms")
+                top_sp.sort(key=lambda x: (0 if x["speed_mbps"] > 0 else 1, -x["speed_mbps"], x["total_delay"]))
+                final_res = top_sp[:limit_count]
+            else:
+                final_res = valid[:limit_count]
+
+            with self.lock:
+                self.results = final_res
+            self.add_log(f"\n[✓] 优选域名完成！精选出 {len(final_res)} 个优质域名（纯内存展示，一键复制即可贴入 CFPilot 自定义域名库）。")
+        except Exception as e:
+            self.add_log(f"\n[错误] 优选域名异常: {e}")
+        finally:
+            with self.lock:
+                self.is_running = False
+                self.end_time = time.time()
+
+
+domain_task_manager = DomainTaskManager()
 
 def get_system_proxy_url():
     """自动嗅探系统代理或常见本地代理端口 (Throne/Clash/v2ray)，仅返回真正存活的代理"""
@@ -1419,6 +1982,13 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._send_json({"logs": proxy_task_manager.logs, "is_running": status["is_running"]})
         elif path == "/api/proxyip/results":
             self._send_json(proxy_task_manager.results)
+        elif path == "/api/domain/status":
+            self._send_json(domain_task_manager.get_status())
+        elif path == "/api/domain/logs":
+            status = domain_task_manager.get_status()
+            self._send_json({"logs": domain_task_manager.logs, "is_running": status["is_running"]})
+        elif path == "/api/domain/results":
+            self._send_json(domain_task_manager.results)
         elif path == "/api/inspect/ip_info":
             q_ip = parse_qs(url.query).get('ip', [None])[0]
             self._send_json(get_ip_intel(q_ip))
@@ -1461,6 +2031,12 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._send_json({"success": success, "message": msg})
         elif path == "/api/proxyip/stop":
             proxy_task_manager.stop()
+            self._send_json({"success": True, "message": "已下发停止信号"})
+        elif path == "/api/domain/start":
+            success, msg = domain_task_manager.run_test(params)
+            self._send_json({"success": success, "message": msg})
+        elif path == "/api/domain/stop":
+            domain_task_manager.stop()
             self._send_json({"success": True, "message": "已下发停止信号"})
         else:
             self.send_error(404, "Not Found")

@@ -88,6 +88,10 @@
         <span>🛡️ ProxyIP (反代出站) 智能优选</span>
         <span class="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 mono">PRO</span>
       </button>
+      <button id="tab-btn-domain" onclick="switchMainTab('domain')" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition flex items-center space-x-2 cursor-pointer">
+        <span>🌐 优选域名测速</span>
+        <span class="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 mono">CFPilot</span>
+      </button>
       <button id="tab-btn-inspector" onclick="switchMainTab('inspector')" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition flex items-center space-x-2 cursor-pointer">
         <span>🔍 节点双出站与质量体检</span>
         <span class="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 mono">NEW</span>
@@ -207,6 +211,10 @@
               <label class="inline-flex items-center space-x-2 cursor-pointer select-none px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50/60 hover:bg-emerald-50 transition w-full">
                 <input type="checkbox" id="cdn-res-only" onchange="if(this.checked){document.getElementById('radio-cdn-proxy-pool').checked=true;}" class="rounded text-emerald-600 focus:ring-emerald-500">
                 <span class="text-xs font-semibold text-emerald-800">🏠 入口也只挑住宅家宽 / 蜂窝 IP（勾选自动切非 CF 家宽库）</span>
+              </label>
+              <label class="inline-flex items-center space-x-2 cursor-pointer select-none px-3 py-2 rounded-xl border border-sky-200 bg-sky-50/60 hover:bg-sky-50 transition w-full">
+                <input type="checkbox" id="cdn-gemini-only" checked class="rounded text-sky-600 focus:ring-sky-500">
+                <span class="text-xs font-semibold text-sky-800">✨ 实测剔除 Gemini / Antigravity 不可用 IP（通过 CFPilot 穿透验真）</span>
               </label>
             </div>
           </div>
@@ -412,16 +420,13 @@
             复制 IP:端口
           </button>
 
-          <!-- 进阶：复制 edgetunnel ADD.txt 格式 -->
-          <button onclick="copyFormat('remark')" title="直接复制为 edgetunnel 后台 ADD.txt 格式，粘贴即用" class="px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold transition active:scale-95">
-            ⚡ 复制 edgetunnel 格式
+          <!-- 进阶：复制 CFPilot 手动静态节点格式 -->
+          <button onclick="copyFormat('remark')" title="直接复制为 CFPilot 后台「手动静态节点」格式，粘贴即用" class="px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold transition active:scale-95">
+            🚀 复制 CFPilot 节点格式
           </button>
 
-          <!-- 导出文件 -->
+          <!-- 纯内存文本抽屉（不落盘留存文档） -->
           <div class="flex items-center space-x-1">
-            <button onclick="exportFile('csv')" title="直接下载 CSV 表格" class="px-2.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 text-xs font-medium transition">
-              CSV
-            </button>
             <button onclick="toggleRawView()" class="px-2.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 text-xs font-medium transition">
               文本抽屉
             </button>
@@ -622,11 +627,15 @@
 
           </div>
 
-          <!-- 住宅家宽专属过滤开关 -->
-          <div class="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <!-- 住宅家宽与 Gemini 专属过滤开关 -->
+          <div class="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
             <label class="inline-flex items-center space-x-2 cursor-pointer select-none px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50/60 hover:bg-emerald-50 transition">
               <input type="checkbox" id="proxyip-res-only" class="rounded text-emerald-600 focus:ring-emerald-500">
-              <span class="text-xs font-semibold text-emerald-800">🏠 只挑住宅家宽 / 蜂窝 IP（剔除普通机房，IP 更干净）</span>
+              <span class="text-xs font-semibold text-emerald-800">🏠 只挑住宅家宽 / 蜂窝 IP（剔除普通机房）</span>
+            </label>
+            <label class="inline-flex items-center space-x-2 cursor-pointer select-none px-3 py-2 rounded-xl border border-sky-200 bg-sky-50/60 hover:bg-sky-50 transition">
+              <input type="checkbox" id="proxyip-gemini-only" checked class="rounded text-sky-600 focus:ring-sky-500">
+              <span class="text-xs font-semibold text-sky-800">✨ 过滤 Gemini 受限区（放行港澳，剔除 CN/RU 等）</span>
             </label>
             <span class="text-[11px] text-slate-400">开启后仅扫描云端标注为 RES/MOB 的开源住宅宽带反代（美/日/港/新/韩均有）</span>
           </div>
@@ -676,17 +685,11 @@
             <p class="text-[11px] text-slate-400 mt-0.5">按综合延迟（TCP 建连 + TLS 握手）从低到高升序排列</p>
           </div>
           <div class="flex items-center space-x-2 flex-wrap gap-y-2">
-            <button type="button" onclick="copyProxyList('edgetunnel')" class="px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold transition cursor-pointer">
-              🚀 复制 edgetunnel 优选格式
+            <button type="button" onclick="copyProxyList('ip_only')" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition cursor-pointer">
+              📋 一键复制纯 IP（不带端口）
             </button>
-            <button type="button" onclick="copyProxyList('raw')" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-medium transition cursor-pointer">
-              📋 复制 IP:Port
-            </button>
-            <button type="button" onclick="copyProxyList('vless')" class="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-medium transition cursor-pointer">
-              ⚡ 复制 proxyip= 参数
-            </button>
-            <button type="button" onclick="exportProxyCSV()" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-medium transition cursor-pointer">
-              📥 导出 CSV
+            <button type="button" onclick="copyProxyList('cfpilot')" class="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold transition cursor-pointer">
+              🚀 复制 CFPilot 节点格式
             </button>
           </div>
         </div>
@@ -720,6 +723,102 @@
       </div>
 
     </div> <!-- /panel-proxyip -->
+
+    <!-- 优选域名测速模块面板（适配 CFPilot 自定义优选域名库） -->
+    <div id="panel-domain" class="space-y-6 hidden">
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900">🌐 Cloudflare 优选域名并发测速</h2>
+            <p class="text-[11px] text-slate-400 mt-0.5">拉取活跃公共优选域名（或手填自定义域名），实测 TLS 延迟、真实机房、下载速度与 Gemini 解锁，一键贴入 CFPilot「自定义优选域名库」</p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="space-y-1.5">
+            <label class="text-xs font-semibold text-slate-700">目标地区过滤</label>
+            <select id="domain-region" class="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 bg-white focus:border-sky-500 outline-none">
+              <option value="ALL" selected>🌐 全球不限（按速度排序）</option>
+              <option value="SJC,LAX,SFO,SEA">🇺🇸 美西 (SJC/LAX/SFO/SEA)</option>
+              <option value="US">🇺🇸 美国全境 (US)</option>
+              <option value="JP">🇯🇵 日本 (JP)</option>
+              <option value="SG">🇸🇬 新加坡 (SG)</option>
+              <option value="KR">🇰🇷 韩国 (KR)</option>
+              <option value="TW">🇹🇼 台湾 (TW)</option>
+              <option value="HK">🇭🇰 香港 (HK)</option>
+              <option value="DE,GB,NL,FR">🇪🇺 欧洲 (德/英/荷/法)</option>
+            </select>
+          </div>
+          <div class="space-y-1.5">
+            <label class="text-xs font-semibold text-slate-700">精选保留数量</label>
+            <select id="domain-limit" class="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 bg-white focus:border-sky-500 outline-none mono">
+              <option value="10">TOP 10</option>
+              <option value="15" selected>TOP 15 (推荐)</option>
+              <option value="30">TOP 30</option>
+            </select>
+          </div>
+          <div class="space-y-1.5 flex flex-col justify-end">
+            <label class="inline-flex items-center space-x-2 cursor-pointer select-none px-3 py-2 rounded-xl border border-sky-200 bg-sky-50/60 hover:bg-sky-50 transition">
+              <input type="checkbox" id="domain-gemini-only" checked class="rounded text-sky-600 focus:ring-sky-500">
+              <span class="text-xs font-semibold text-sky-800">✨ 实测剔除 Gemini 不可用</span>
+            </label>
+          </div>
+          <div class="space-y-1.5 flex flex-col justify-end">
+            <label class="inline-flex items-center space-x-2 cursor-pointer select-none px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 transition">
+              <input type="checkbox" id="domain-speed-test" checked class="rounded text-sky-600 focus:ring-sky-500">
+              <span class="text-xs font-semibold text-slate-700">⚡ 附带 1MB 真实下载测速</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <label class="text-xs font-semibold text-slate-700">自定义待测域名（可选，留空自动拉取在线优选域名库）</label>
+          <textarea id="domain-custom-input" rows="2" placeholder="留空自动拉取 bestcf + 内置精选域名；也可每行贴一个域名如 skk.moe" class="w-full text-xs mono p-3 rounded-xl border border-slate-200 focus:border-sky-500 outline-none bg-slate-50"></textarea>
+        </div>
+
+        <div class="flex items-center space-x-3">
+          <button id="btn-start-domain" onclick="startDomainTest()" class="px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-xs transition cursor-pointer">
+            🚀 开始优选域名
+          </button>
+          <button id="btn-stop-domain" onclick="stopDomainTest()" class="hidden px-4 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold transition cursor-pointer">
+            ⏹ 停止测速
+          </button>
+        </div>
+
+        <div id="domain-log-box" class="bg-slate-950 text-slate-200 rounded-xl p-3.5 text-[11px] mono h-40 overflow-y-auto whitespace-pre-wrap leading-relaxed">等待启动优选域名测速...</div>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-slate-100 gap-2">
+          <h3 class="text-sm font-bold text-slate-900 flex items-center space-x-2">
+            <span>🏆 优选域名结果</span>
+            <span id="domain-count-badge" class="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 text-xs mono font-semibold border border-sky-200">0 个就绪</span>
+          </h3>
+          <button type="button" onclick="copyDomainList()" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition cursor-pointer">
+            📋 一键复制纯域名（贴入 CFPilot 域名库）
+          </button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead>
+              <tr class="text-slate-400 border-b border-slate-100 font-medium">
+                <th class="py-2.5 px-3">排名</th>
+                <th class="py-2.5 px-3">优选域名</th>
+                <th class="py-2.5 px-3">解析 IP</th>
+                <th class="py-2.5 px-3">真实机房 (Colo)</th>
+                <th class="py-2.5 px-3 mono">综合延迟</th>
+                <th class="py-2.5 px-3 mono">实测下载</th>
+                <th class="py-2.5 px-3">Gemini</th>
+                <th class="py-2.5 px-3 text-right">快捷操作</th>
+              </tr>
+            </thead>
+            <tbody id="domain-result-tbody" class="divide-y divide-slate-100">
+              <tr><td colspan="8" class="text-center py-8 text-slate-400">暂无数据，请点击上方按钮启动优选域名测速</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div> <!-- /panel-domain -->
 
     <!-- 节点双出站与质量体检模块面板 -->
     <div id="panel-inspector" class="space-y-6 hidden">
@@ -1118,11 +1217,14 @@
 
       currentPort = parseInt(port || 443);
 
+      const gemini_only = document.getElementById('cdn-gemini-only') ? document.getElementById('cdn-gemini-only').checked : false;
+
       const payload = {
         region: region,
         mode: mode,
         source_mode: residential_only ? 'proxy_pool' : source_mode,
         residential_only: residential_only,
+        gemini_only: gemini_only,
         sample_count: parseInt(sample_count),
         limit_count: parseInt(limit_count),
         ip_version: ip_version,
@@ -1491,18 +1593,22 @@
       currentMainTab = tab;
       const btnCdn = document.getElementById('tab-btn-cdn');
       const btnProxy = document.getElementById('tab-btn-proxyip');
+      const btnDomain = document.getElementById('tab-btn-domain');
       const btnInspect = document.getElementById('tab-btn-inspector');
       const panelCdn = document.getElementById('panel-cdn');
       const panelProxy = document.getElementById('panel-proxyip');
+      const panelDomain = document.getElementById('panel-domain');
       const panelInspect = document.getElementById('panel-inspector');
 
       const inactiveClass = "px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition flex items-center space-x-2 cursor-pointer";
       btnCdn.className = inactiveClass;
       btnProxy.className = inactiveClass;
+      if (btnDomain) btnDomain.className = inactiveClass;
       if (btnInspect) btnInspect.className = inactiveClass;
 
       panelCdn.classList.add('hidden');
       panelProxy.classList.add('hidden');
+      if (panelDomain) panelDomain.classList.add('hidden');
       if (panelInspect) panelInspect.classList.add('hidden');
 
       if (tab === 'cdn') {
@@ -1512,6 +1618,9 @@
         btnProxy.className = "px-4 py-2 rounded-xl text-xs font-bold transition flex items-center space-x-2 bg-emerald-600 text-white shadow-xs cursor-pointer";
         panelProxy.classList.remove('hidden');
         checkProxySourcesCount();
+      } else if (tab === 'domain') {
+        if (btnDomain) btnDomain.className = "px-4 py-2 rounded-xl text-xs font-bold transition flex items-center space-x-2 bg-sky-600 text-white shadow-xs cursor-pointer";
+        if (panelDomain) panelDomain.classList.remove('hidden');
       } else if (tab === 'inspector') {
         if (btnInspect) btnInspect.className = "px-4 py-2 rounded-xl text-xs font-bold transition flex items-center space-x-2 bg-indigo-600 text-white shadow-xs cursor-pointer";
         if (panelInspect) panelInspect.classList.remove('hidden');
@@ -1578,6 +1687,7 @@
       const sample_count = parseInt(document.getElementById('proxyip-sample-count').value || 60);
       const limit_count = parseInt(document.getElementById('proxyip-limit-count').value || 10);
       const residential_only = document.getElementById('proxyip-res-only') ? document.getElementById('proxyip-res-only').checked : false;
+      const gemini_only = document.getElementById('proxyip-gemini-only') ? document.getElementById('proxyip-gemini-only').checked : false;
       const custom_ips = (proxySrcMode === 'custom') ? document.getElementById('proxyip-custom-input').value.trim() : '';
 
       const payload = {
@@ -1586,6 +1696,7 @@
         sample_count: sample_count,
         limit_count: limit_count,
         residential_only: residential_only,
+        gemini_only: gemini_only,
         threads: 35,
         custom_ips: custom_ips
       };
@@ -1761,8 +1872,8 @@
             </td>
             <td class="py-3 px-3">${speedHtml}</td>
             <td class="py-3 px-3 text-right space-x-1.5">
-              <button onclick="copySingleProxy('${item.ip}:${item.port}')" class="px-2 py-1 rounded-lg border border-slate-200 hover:border-emerald-500 hover:text-emerald-600 text-slate-600 text-xs font-medium transition cursor-pointer">
-                复制
+              <button onclick="copySingleProxy('${item.ip}')" class="px-2 py-1 rounded-lg border border-slate-200 hover:border-emerald-500 hover:text-emerald-600 text-slate-600 text-xs font-medium transition cursor-pointer">
+                复制 IP
               </button>
             </td>
           </tr>
@@ -1770,9 +1881,9 @@
       }).join('');
     }
 
-    function copySingleProxy(ipport) {
-      navigator.clipboard.writeText(ipport).then(() => {
-        showToast(`已复制: ${ipport}`);
+    function copySingleProxy(ipOnly) {
+      navigator.clipboard.writeText(ipOnly).then(() => {
+        showToast(`已复制纯 IP: ${ipOnly}`);
       });
     }
 
@@ -1782,11 +1893,9 @@
         return;
       }
       let text = '';
-      if (format === 'raw') {
-        text = cachedProxyResults.map(r => `${r.ip}:${r.port}`).join('\n');
-      } else if (format === 'vless') {
-        text = cachedProxyResults.map(r => `proxyip=${r.ip}:${r.port}`).join('\n');
-      } else if (format === 'edgetunnel') {
+      if (format === 'ip_only' || format === 'raw') {
+        text = cachedProxyResults.map(r => `${r.ip}`).join('\n');
+      } else if (format === 'cfpilot' || format === 'edgetunnel') {
         text = cachedProxyResults.map(r => {
           const sp = parseFloat(r.speed_mbps || 0);
           const spTag = sp > 0 ? ` ${sp.toFixed(1)}MB/s` : '';
@@ -1795,21 +1904,113 @@
       }
 
       navigator.clipboard.writeText(text).then(() => {
-        const label = format === 'raw' ? 'IP:端口' : format === 'vless' ? 'proxyip参数' : 'edgetunnel ADD.txt格式';
+        const label = (format === 'ip_only' || format === 'raw') ? '纯 IP（不带端口）' : 'CFPilot 节点格式';
         showToast(`成功复制 ${cachedProxyResults.length} 个反代节点 (${label})！`);
       });
     }
 
-    function exportProxyCSV() {
-      if (!cachedProxyResults || cachedProxyResults.length === 0) {
-        showToast('暂无结果可导出', true);
+    // ==========================================
+    // 优选域名测速模块交互逻辑
+    // ==========================================
+    let domainPollTimer = null;
+    let cachedDomainResults = [];
+
+    async function startDomainTest() {
+      const payload = {
+        region: document.getElementById('domain-region').value.trim(),
+        limit_count: parseInt(document.getElementById('domain-limit').value || 15),
+        gemini_only: document.getElementById('domain-gemini-only').checked,
+        speed_test: document.getElementById('domain-speed-test').checked,
+        custom_domains: document.getElementById('domain-custom-input').value.trim()
+      };
+      document.getElementById('btn-start-domain').disabled = true;
+      document.getElementById('btn-stop-domain').classList.remove('hidden');
+      document.getElementById('domain-log-box').textContent = '[启动] 正在启动优选域名测速...';
+      try {
+        const res = await fetch('/api/domain/start', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!data.success) {
+          showToast(data.message, true);
+          document.getElementById('btn-start-domain').disabled = false;
+          document.getElementById('btn-stop-domain').classList.add('hidden');
+          return;
+        }
+        if (domainPollTimer) clearInterval(domainPollTimer);
+        domainPollTimer = setInterval(pollDomainState, 1000);
+      } catch (err) {
+        showToast('请求失败: ' + err.message, true);
+        document.getElementById('btn-start-domain').disabled = false;
+        document.getElementById('btn-stop-domain').classList.add('hidden');
+      }
+    }
+
+    async function stopDomainTest() {
+      try { await fetch('/api/domain/stop', { method: 'POST' }); showToast('已发送停止指令'); } catch(e) {}
+    }
+
+    async function pollDomainState() {
+      try {
+        const res = await fetch('/api/domain/logs');
+        const data = await res.json();
+        const box = document.getElementById('domain-log-box');
+        if (data.logs && data.logs.length) {
+          box.textContent = data.logs.join('\n');
+          box.scrollTop = box.scrollHeight;
+        }
+        if (!data.is_running) {
+          clearInterval(domainPollTimer);
+          domainPollTimer = null;
+          document.getElementById('btn-start-domain').disabled = false;
+          document.getElementById('btn-stop-domain').classList.add('hidden');
+          const rres = await fetch('/api/domain/results');
+          cachedDomainResults = await rres.json();
+          renderDomainResults(cachedDomainResults);
+          if (cachedDomainResults.length > 0) {
+            showToast(`优选域名完成，精选 ${cachedDomainResults.length} 个可用域名！`);
+          }
+        }
+      } catch (e) {}
+    }
+
+    function renderDomainResults(list) {
+      const tbody = document.getElementById('domain-result-tbody');
+      const badge = document.getElementById('domain-count-badge');
+      badge.textContent = `${list.length} 个就绪`;
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="text-center py-8 text-slate-400">未筛出符合条件的域名，可放宽地区或关闭过滤重试</td></tr>';
         return;
       }
-      let csvContent = "ProxyIP,端口,机房代码,归属地区,TCP建连(ms),TLS握手(ms),综合耗时(ms)\n";
-      cachedProxyResults.forEach(r => {
-        csvContent += `"${r.ip}","${r.port}","${r.colo}","${r.loc}","${r.tcp_delay}","${r.tls_delay}","${r.total_delay}"\n`;
+      tbody.innerHTML = list.map((it, idx) => {
+        const sp = parseFloat(it.speed_mbps || 0);
+        const spTxt = sp > 0 ? `<span class="mono font-semibold text-emerald-700">${sp.toFixed(2)} MB/s</span>` : '<span class="text-slate-400">--</span>';
+        const gBadge = it.gemini ? `<span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 mono text-[10px] font-semibold">✓ ${it.gemini}</span>` : '<span class="text-slate-400">--</span>';
+        return `
+          <tr class="hover:bg-slate-50/80 transition-colors">
+            <td class="py-3 px-3 font-mono text-slate-400">${idx + 1}</td>
+            <td class="py-3 px-3 mono font-bold text-slate-900">${it.domain}</td>
+            <td class="py-3 px-3 mono text-slate-500">${it.ip}</td>
+            <td class="py-3 px-3 mono font-semibold text-slate-800">${it.colo} (${it.loc})</td>
+            <td class="py-3 px-3 mono font-semibold text-emerald-700">${it.total_delay} ms</td>
+            <td class="py-3 px-3">${spTxt}</td>
+            <td class="py-3 px-3">${gBadge}</td>
+            <td class="py-3 px-3 text-right">
+              <button onclick="copySingleProxy('${it.domain}')" class="px-2 py-1 rounded-lg border border-slate-200 hover:border-sky-500 hover:text-sky-600 text-slate-600 text-xs font-medium cursor-pointer">复制域名</button>
+            </td>
+          </tr>`;
+      }).join('');
+    }
+
+    function copyDomainList() {
+      if (!cachedDomainResults || !cachedDomainResults.length) {
+        showToast('暂无可复制的优选域名', true);
+        return;
+      }
+      const text = cachedDomainResults.map(r => r.domain).join('\n');
+      navigator.clipboard.writeText(text).then(() => {
+        showToast(`已复制 ${cachedDomainResults.length} 个优选域名，可直接贴入 CFPilot 自定义域名库！`);
       });
-      downloadBlob(csvContent, 'cf_proxyip_best.csv', 'text/csv;charset=utf-8;');
     }
 
     // ==========================================
