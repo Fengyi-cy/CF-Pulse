@@ -28,7 +28,7 @@
 | :--- | :--- | :--- |
 | **⚡ CDN 边缘节点优选** | 测出你当前宽带到 Cloudflare 最快、零丢包的入口 IP | 支持 CF 官方库 + 非 CF 第三方反代库 + 家宽过滤；**内置 Gemini 实测过滤**；支持纯 IP / `IP:端口` / 带备注通用格式一键复制 |
 | **🛡️ ProxyIP 智能优选** | 精准挑出新加坡/日本/香港/韩国/台湾/美欧高可用反代出口 | 接入 **4800+ 活跃多源分国库**（`bestcf` 分国库 + `cmliu` 国标库 + 社区实测双通池 + `xgonce`），**复制纯 IP 不带端口** |
-| **🌐 优选域名测速** | 并发实测公开/自定义优选域名的延迟、真实机房与速度 | 自动拉取 `bestcf` 在线域名库 + 内置精选域名，支持 **Gemini 穿透验真**，一键复制纯域名，适用于各类 CF 节点面板 |
+| **🌐 优选域名测速** | 全量合并多源优选域名，指定地区自动附带固定地区反代域名 | 聚合 **CF-Pages-BestCF + bestcf/cfyxip 全子库**，指定日本/新加坡等地区时自动附带 `反代指定` 域名（多 IP 容错）实现指哪打哪，支持 **Gemini 穿透验真** |
 
 > **纯净无留存原则**：测速过程产生的临时文件在内存解析完毕后立即销毁，日志不刷「已写入文件」提示，界面移除 CSV 导出按钮，全程**即测即复制、零磁盘残留**。
 
@@ -79,10 +79,14 @@ xattr -cr "CF优选测速.app"
 
 ### 📱 路线 B：Android 移动端原生部署 (Termux)
 
-在手机安装官方版 **Termux** 后，执行：
+在手机安装官方版 **Termux** 后，直接复制执行**一键安装命令**（无需手动 `git clone`，自动只拉取安卓端文件）：
+```bash
+curl -fsSL https://raw.githubusercontent.com/Fengyi-cy/CF-Pulse/main/install_android.sh | bash
+```
+若已克隆仓库，也可本地运行：
 ```bash
 pkg update -y && pkg install git -y
-git clone https://github.com/Fengyi-cy/CF-Pulse.git
+git clone --depth 1 https://github.com/Fengyi-cy/CF-Pulse.git
 cd CF-Pulse && bash install_android.sh
 ```
 - 支持 **PWA 添加到主屏幕**（无地址栏全屏 App 体验）、**Termux:Widget 桌面一键微件**，以及终端输入 `cfst` 秒级唤起。

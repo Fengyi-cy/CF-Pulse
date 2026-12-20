@@ -1065,24 +1065,7 @@ class ProxyIPTaskManager:
         ("proxyip.vultr.fxxk.dedyn.io", "N/A"),
         ("proxyip.multacom.fxxk.dedyn.io", "US"),
         ("proxyip.fxxk.dedyn.io", "US"),
-        # ipdb.rr.nu 系列 (Mingyu)
-        ("us.ipdb.rr.nu", "US"),
-        ("jp.ipdb.rr.nu", "JP"),
-        ("hk.ipdb.rr.nu", "HK"),
-        ("sg.ipdb.rr.nu", "SG"),
-        ("kr.ipdb.rr.nu", "KR"),
-        ("tw.ipdb.rr.nu", "TW"),
-        ("nl.ipdb.rr.nu", "NL"),
-        ("de.ipdb.rr.nu", "DE"),
-        ("ipdb.rr.nu", "N/A"),
         # 其他社区高频高可用反代域名
-        ("bestproxy.onecf.eu.org", "N/A"),
-        ("proxy.xxxxxxxx.tk", "N/A"),
-        ("ts.hpc.tw", "TW"),
-        ("workers.cloudflare.cyou", "HK"),
-        ("cdn-b100.xn--b6gac.eu.org", "N/A"),
-        ("cdn-all.xn--b6gac.eu.org", "N/A"),
-        ("cdn.xn--b6gac.eu.org", "N/A"),
         ("bpb.yousef.isegaro.com", "N/A"),
         ("proxyip.090227.xyz", "N/A"),
     ]
@@ -1461,17 +1444,28 @@ class ProxyIPTaskManager:
                     return None
                 domain = cand.get("domain", "").strip()
                 ip = cand.get("ip", "").strip()
-                if domain and not ip:
-                    try:
-                        ip = socket.gethostbyname(domain)
-                    except Exception:
-                        return None
-                if not ip:
-                    return None
                 port = int(cand.get("port") or (target_port if target_port > 0 else 443))
-                res = probe_single_non_cf_ip(ip, port, my_public_ips, timeout=3.5)
-                if not res:
-                    return None
+                res = None
+                if domain and not ip:
+                    ips = _resolve_ipv4_list(domain, max_ips=6)
+                    if not ips:
+                        return None
+                    for cand_ip in ips:
+                        if self.stop_requested:
+                            return None
+                        r = probe_single_non_cf_ip(cand_ip, port, my_public_ips, timeout=3.5)
+                        if r:
+                            ip = cand_ip
+                            res = r
+                            break
+                    if not res:
+                        return None
+                else:
+                    if not ip:
+                        return None
+                    res = probe_single_non_cf_ip(ip, port, my_public_ips, timeout=3.5)
+                    if not res:
+                        return None
                 cand_cc = (cand.get("loc") or "").upper()
                 colo_cc = COLO_TO_COUNTRY.get(res["colo"], "")
                 # 保留反代服务器本身的物理国家归属，不被 CF 边缘任播机房覆盖（修复新加坡/日韩台被误杀为 US）
@@ -1552,15 +1546,46 @@ proxy_task_manager = ProxyIPTaskManager()
 
 
 class DomainTaskManager:
-    """优选域名测速引擎：拉取公开优选域名库或自定义域名，实测 DNS 解析、TLS 延迟、CF 机房、下载速度与 Gemini 解锁"""
+    """优选域名测速引擎：全量合并多源优选域名 + 指定地区自动附带固定地区反代域名，实测 TLS 延迟、真实机房、速度与 Gemini 解锁"""
     BUILTIN_DOMAINS = [
-        "skk.moe", "cdn.2020111.xyz", "www.visa.com.tw", "www.visakorea.com",
+        "skk.moe", "www.visa.com.tw", "www.visakorea.com",
         "icook.tw", "cloudflare.182682.xyz", "cdn.cloudflare.182682.xyz",
         "node.cf.090227.xyz", "cf.090227.xyz", "www.visa.com.hk",
-        "www.visa.com.sg", "www.visa.co.jp", "bestcf.top", "store.ubi.com",
-        "japan.com", "singapore.com", "time.is", "www.shopify.com",
-        "www.udemy.com", "www.wto.org", "www.digitalocean.com"
+        "www.visa.com.sg", "www.visa.co.jp", "converse.co.jp",
+        "edion.co.jp", "diesel.co.jp", "www.mizuno.com", "shop.glico.com",
+        "bestcf.top", "store.ubi.com", "japan.com", "singapore.com",
+        "time.is", "www.shopify.com", "www.udemy.com", "www.wto.org",
+        "www.digitalocean.com"
     ]
+    CLOUD_SOURCES = [
+        "https://raw.githubusercontent.com/cmliu/CF-Pages-BestCF/main/cf_domains.txt",
+        "https://raw.githubusercontent.com/wanwushequ/cfyxip/main/domain/Domain-AI-VPS789.txt",
+        "https://raw.githubusercontent.com/wanwushequ/cfyxip/main/domain/Domain-TOP.txt",
+        "https://raw.githubusercontent.com/wanwushequ/cfyxip/main/domain/Domain-Asia.txt",
+        "https://raw.githubusercontent.com/wanwushequ/cfyxip/main/domain/all.txt",
+        "https://raw.githubusercontent.com/LancelotRar/best-cf-domains/main/best-cf-domain.txt",
+        "https://raw.githubusercontent.com/wanwushequ/cfyxip/main/domain/fiatnorm/all.txt",
+        "https://raw.githubusercontent.com/wanwushequ/cfyxip/main/domain/ircf/all.txt",
+        "https://raw.githubusercontent.com/wanwushequ/cfyxip/main/domain/qms/all.txt",
+        "https://raw.githubusercontent.com/wanwushequ/cfyxip/main/domain/senflare/all.txt",
+        "https://raw.githubusercontent.com/wanwushequ/cfyxip/main/domain/wuya/all.txt",
+        "https://raw.githubusercontent.com/wanwushequ/cfyxip/main/domain/ygkkk/all.txt",
+        "https://bestcf.pages.dev/domain/all.txt",
+    ]
+    REGION_HINTS = {
+        "JP": (".jp", "japan", "tokyo", "osaka"),
+        "SG": (".sg", "singapore"),
+        "HK": (".hk", "hongkong"),
+        "KR": (".kr", "korea", "seoul"),
+        "TW": (".tw", "taiwan", "icook"),
+        "DE": (".de", "germany"),
+        "GB": (".uk", ".co.uk"),
+        "FR": (".fr", "france"),
+        "NL": (".nl",),
+        "AU": (".au",),
+        "CA": (".ca",),
+        "IN": (".in",),
+    }
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -1570,6 +1595,7 @@ class DomainTaskManager:
         self.results = []
         self.start_time = 0
         self.end_time = 0
+        self._cloud_cache = {"ts": 0, "domains": []}
 
     def add_log(self, msg):
         with self.lock:
@@ -1593,43 +1619,46 @@ class DomainTaskManager:
                 self.stop_requested = True
 
     def _fetch_cloud_domains(self):
-        domains = []
-        seen = set()
-        urls = [
-            "https://raw.githubusercontent.com/wanwushequ/cfyxip/main/domain/Domain-AI-VPS789.txt",
-            "https://raw.githubusercontent.com/wanwushequ/cfyxip/main/domain/Domain-TOP.txt",
-            "https://raw.githubusercontent.com/LancelotRar/best-cf-domains/main/best-cf-domain.txt",
-            "https://raw.githubusercontent.com/free-nodes/bestcf/main/domain/all.txt",
-            "https://bestcf.pages.dev/domain/all.txt",
-            "https://raw.githubusercontent.com/free-nodes/bestcf/main/domain/Domain-Asia.txt",
-        ]
-        for url in urls:
+        now = time.time()
+        if self._cloud_cache["domains"] and (now - self._cloud_cache["ts"] < 1800):
+            return list(self._cloud_cache["domains"])
+
+        def _fetch_one(url):
+            out = []
             try:
-                raw = fetch_url_text(url, timeout=10)
+                raw = fetch_url_text(url, timeout=8)
                 for line in raw.splitlines():
                     s = line.strip()
                     if not s or s.startswith("#"):
                         continue
                     s = s.split("#", 1)[0].strip().split(":", 1)[0].strip().lower()
-                    if s and "." in s and not _is_valid_ip_str(s) and s not in seen and len(s) < 120:
+                    if s and "." in s and " " not in s and not _is_valid_ip_str(s) and len(s) < 120:
+                        out.append(s)
+            except Exception:
+                pass
+            return out
+
+        domains = []
+        seen = set()
+        for d in self.BUILTIN_DOMAINS:
+            dl = d.lower()
+            if dl not in seen:
+                seen.add(dl)
+                domains.append(dl)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+            for chunk in ex.map(_fetch_one, self.CLOUD_SOURCES):
+                for s in chunk:
+                    if s not in seen:
                         seen.add(s)
                         domains.append(s)
-                if len(domains) >= 80:
-                    break
-            except Exception:
-                continue
-        for d in self.BUILTIN_DOMAINS:
-            if d not in seen:
-                seen.add(d)
-                domains.append(d)
-        return domains
 
-    def _probe_domain(self, domain, port=443, timeout=3.0):
+        self._cloud_cache = {"ts": now, "domains": domains}
+        return list(domains)
+
+    def _probe_single_ip(self, domain, ip, port=443, timeout=2.5, server_cc="", source_kind="cf"):
         try:
             t0 = time.time()
-            ip = socket.gethostbyname(domain)
-            if not ip:
-                return None
             sock = socket.create_connection((ip, int(port)), timeout=timeout)
             sock.settimeout(timeout)
             tcp_ms = round((time.time() - t0) * 1000, 1)
@@ -1657,12 +1686,16 @@ class DomainTaskManager:
                     loc = ln.split("=", 1)[1].strip().upper()
             if not colo:
                 return None
+            colo_cc = COLO_TO_COUNTRY.get(colo) or loc or "N/A"
+            phys_cc = (server_cc.upper() if server_cc and server_cc.upper() != "N/A" else colo_cc)
             return {
                 "domain": domain,
                 "ip": ip,
                 "port": int(port),
                 "colo": colo,
-                "loc": COLO_TO_COUNTRY.get(colo) or loc or "N/A",
+                "loc": phys_cc,
+                "colo_cc": colo_cc,
+                "source_kind": source_kind,
                 "tcp_delay": tcp_ms,
                 "tls_delay": tls_ms,
                 "total_delay": round(tcp_ms + tls_ms, 1),
@@ -1671,6 +1704,23 @@ class DomainTaskManager:
             }
         except Exception:
             return None
+
+    def _probe_domain(self, domain, port=443, timeout=2.5, server_cc="", source_kind="cf", max_ips=1):
+        ips = _resolve_ipv4_list(domain, max_ips=max_ips)
+        if not ips:
+            return None
+        best = None
+        for ip in ips:
+            if self.stop_requested:
+                break
+            r = self._probe_single_ip(domain, ip, port=port, timeout=timeout, server_cc=server_cc, source_kind=source_kind)
+            if r:
+                if best is None or r["total_delay"] < best["total_delay"]:
+                    best = r
+                # 反代指定域名找到首个低延迟可用 IP 即返，减少耗时
+                if source_kind == "pinned" and r["total_delay"] < 1200:
+                    break
+        return best
 
     def run_test(self, params):
         with self.lock:
@@ -1697,44 +1747,90 @@ class DomainTaskManager:
             custom_raw = (params.get("custom_domains") or "").strip()
 
             target_countries, target_colos = parse_region_targets(region)
+            has_region = bool(target_countries or target_colos)
 
+            probe_jobs = []
             if custom_raw:
-                candidates = []
                 seen = set()
                 for ln in custom_raw.splitlines():
                     d = ln.strip().split("#", 1)[0].strip().split(":", 1)[0].strip().lower()
                     if d and "." in d and d not in seen:
                         seen.add(d)
-                        candidates.append(d)
-                self.add_log(f"[*] 使用自定义域名列表: 共 {len(candidates)} 个候选域名")
+                        probe_jobs.append((d, "", "cf", 2, 3.0))
+                self.add_log(f"[*] 使用自定义域名列表: 共 {len(probe_jobs)} 个候选域名")
             else:
-                self.add_log("[*] 正在拉取在线优选域名库 (bestcf + 内置精选)...")
-                candidates = self._fetch_cloud_domains()
-                self.add_log(f"[✓] 已载入 {len(candidates)} 个优选候选域名 | 目标地区: {region} | Gemini 过滤: {'开' if gemini_only else '关'}")
+                self.add_log("[*] 正在并发拉取多源优选域名库 (CF-Pages-BestCF + bestcf/cfyxip 全部子库 + 内置精选)...")
+                all_cf = self._fetch_cloud_domains()
+                pinned_jobs = []
+                if has_region:
+                    for dom, cc_hint in ProxyIPTaskManager.BUILTIN_PROXY_DOMAINS:
+                        if cc_hint != "N/A" and cc_hint in target_countries:
+                            pinned_jobs.append((dom, cc_hint, "pinned", 6, 3.5))
+                # 若指定地区，优先把域名含目标国后缀/关键词的排前面，并给最多 2 个 IP 探测机会
+                hints = tuple(kw for cc in target_countries for kw in self.REGION_HINTS.get(cc, ()))
+                builtin_set = {d.lower() for d in self.BUILTIN_DOMAINS}
+                priority_cf, other_cf = [], []
+                for d in all_cf:
+                    if d in builtin_set or (hints and any(kw in d for kw in hints)):
+                        priority_cf.append(d)
+                    else:
+                        other_cf.append(d)
+                random.shuffle(other_cf)
+                max_cf = 420 if has_region else 360
+                selected_cf = (priority_cf + other_cf)[:max_cf]
+                probe_jobs.extend(pinned_jobs)
+                for d in selected_cf:
+                    m_ips = 2 if (hints and any(kw in d for kw in hints)) else 1
+                    probe_jobs.append((d, "", "cf", m_ips, 2.5))
+                self.add_log(
+                    f"[✓] 在线库去重共 {len(all_cf)} 个域名 | 本轮探测: "
+                    f"反代指定域名 {len(pinned_jobs)} 个 + CF 优选域名 {len(selected_cf)} 个 "
+                    f"| 目标地区: {region} | Gemini 过滤: {'开' if gemini_only else '关'}"
+                )
 
-            if not candidates:
+            if not probe_jobs:
                 self.add_log("[!] 没有可用的候选域名。")
                 return
 
-            valid = []
-            self.add_log("[*] 阶段 1/2: 并发解析域名、测量 TLS 握手延迟与真实 CF 机房...")
-            with concurrent.futures.ThreadPoolExecutor(max_workers=24) as ex:
-                futs = [ex.submit(self._probe_domain, d, port, 3.0) for d in candidates]
+            valid_map = {}
+            cf_matched = 0
+            pinned_matched = 0
+            self.add_log("[*] 阶段 1/2: 并发解析域名（反代指定域名多 IP 容错）、测量 TLS 延迟与真实机房...")
+            with concurrent.futures.ThreadPoolExecutor(max_workers=32) as ex:
+                futs = [
+                    ex.submit(self._probe_domain, d, port, to, cc, kind, m_ips)
+                    for (d, cc, kind, m_ips, to) in probe_jobs
+                ]
                 for fut in concurrent.futures.as_completed(futs):
                     if self.stop_requested:
                         break
                     r = fut.result()
                     if not r:
                         continue
-                    if (target_countries or target_colos) and not (
-                        r["colo"] in target_colos or r["loc"] in target_countries
-                    ):
-                        continue
+                    if has_region:
+                        if r["source_kind"] == "pinned":
+                            if r["loc"] not in target_countries and r["colo"] not in target_colos:
+                                continue
+                        else:
+                            if r["colo"] not in target_colos and r["loc"] not in target_countries:
+                                continue
                     if gemini_only and not is_gemini_region_allowed(r["colo"], r["loc"]):
                         self.add_log(f"    ✗ 剔除受限区域名: {r['domain']} ({r['colo']})")
                         continue
-                    valid.append(r)
-                    self.add_log(f"[✓] {r['domain']} -> {r['ip']} | 机房: {r['colo']} ({r['loc']}) | 延迟: {r['total_delay']}ms")
+                    dk = r["domain"].lower()
+                    prev = valid_map.get(dk)
+                    if prev is None or r["total_delay"] < prev["total_delay"]:
+                        valid_map[dk] = r
+                    tag_txt = "反代指定" if r["source_kind"] == "pinned" else "CF边缘"
+                    if r["source_kind"] == "pinned":
+                        pinned_matched += 1
+                    else:
+                        cf_matched += 1
+                    self.add_log(f"[✓] [{tag_txt}] {r['domain']} -> {r['ip']} | 机房: {r['colo']} ({r['loc']}) | 延迟: {r['total_delay']}ms")
+
+            valid = list(valid_map.values())
+            if has_region and not custom_raw and cf_matched == 0:
+                self.add_log("[提示] 普通 CF 域名按你当前网络就近分配机房，本轮未分到目标地区机房；上方「反代指定」域名可稳定直达目标地区。")
 
             if self.stop_requested:
                 self.add_log("\n[系统提示] 任务已手动停止。")
@@ -1824,6 +1920,16 @@ def _is_valid_ip_str(val):
         return True
     except Exception:
         return False
+
+def _resolve_ipv4_list(domain, max_ips=6):
+    """解析域名并去重返回最多 max_ips 个 IPv4，避免单 IP 超时误杀整个多 IP 反代域名"""
+    try:
+        infos = socket.getaddrinfo(domain, 443, socket.AF_INET, socket.SOCK_STREAM)
+        ips = list({ai[4][0] for ai in infos if ai and ai[4]})
+        random.shuffle(ips)
+        return ips[:max_ips]
+    except Exception:
+        return []
 
 def fetch_non_cf_info():
     """多源并发竞速探测【纯非 CF 网站出站 IP】，自动校验响应头严格排除任何套 CF 的测 IP 站"""

@@ -752,7 +752,7 @@
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
           <div>
             <h2 class="text-sm font-bold text-slate-900">🌐 Cloudflare 优选域名并发测速</h2>
-            <p class="text-[11px] text-slate-400 mt-0.5">拉取活跃公共优选域名（或手填自定义域名），实测 TLS 延迟、真实机房、下载速度与 Gemini 解锁，一键复制适配各类 CF 节点项目</p>
+            <p class="text-[11px] text-slate-400 mt-0.5">全量合并多源优选域名库；指定地区时自动附带「反代指定」域名实现指哪打哪，实测延迟、速度与 Gemini 解锁</p>
           </div>
         </div>
 
@@ -805,8 +805,8 @@
         </div>
 
         <div class="space-y-1.5">
-          <label class="text-xs font-semibold text-slate-700">自定义待测域名（可选，留空自动拉取在线优选域名库）</label>
-          <textarea id="domain-custom-input" rows="2" placeholder="留空自动拉取 bestcf + 内置精选域名；也可每行贴一个域名如 skk.moe" class="w-full text-xs mono p-3 rounded-xl border border-slate-200 focus:border-sky-500 outline-none bg-slate-50"></textarea>
+          <label class="text-xs font-semibold text-slate-700">自定义待测域名（可选，留空自动拉取多源在线域名库 + 分区反代域名）</label>
+          <textarea id="domain-custom-input" rows="2" placeholder="留空自动合并 CF-Pages-BestCF + bestcf/cfyxip 全部子库（指定地区自动附带反代指定域名）；也可每行贴一个域名" class="w-full text-xs mono p-3 rounded-xl border border-slate-200 focus:border-sky-500 outline-none bg-slate-50"></textarea>
         </div>
 
         <div class="flex items-center space-x-3">
@@ -1687,12 +1687,15 @@
         const sp = parseFloat(it.speed_mbps || 0);
         const spTxt = sp > 0 ? `<span class="mono font-semibold text-emerald-700">${sp.toFixed(2)} MB/s</span>` : '<span class="text-slate-400">--</span>';
         const gBadge = it.gemini ? `<span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 mono text-[10px] font-semibold">✓ ${it.gemini}</span>` : '<span class="text-slate-400">--</span>';
+        const kindBadge = it.source_kind === 'pinned'
+          ? '<span class="ml-1.5 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-semibold">反代指定</span>'
+          : '<span class="ml-1.5 px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[10px]">CF边缘</span>';
         return `
           <tr class="hover:bg-slate-50/80 transition-colors">
             <td class="py-3 px-3 font-mono text-slate-400">${idx + 1}</td>
             <td class="py-3 px-3 mono font-bold text-slate-900">${it.domain}</td>
             <td class="py-3 px-3 mono text-slate-500">${it.ip}</td>
-            <td class="py-3 px-3 mono font-semibold text-slate-800">${it.colo} (${it.loc})</td>
+            <td class="py-3 px-3 mono font-semibold text-slate-800">${it.colo} (${it.loc})${kindBadge}</td>
             <td class="py-3 px-3 mono font-semibold text-emerald-700">${it.total_delay} ms</td>
             <td class="py-3 px-3">${spTxt}</td>
             <td class="py-3 px-3">${gBadge}</td>
