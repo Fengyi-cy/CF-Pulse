@@ -20,6 +20,7 @@ import threading
 import tempfile
 import urllib.request
 import concurrent.futures
+import select
 import re
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
@@ -2342,6 +2343,8 @@ class RequestHandler(BaseHTTPRequestHandler):
 
         if path == "/" or path == "/index.html":
             self._serve_html()
+        elif path == "/api/lifecycle":
+            self._serve_lifecycle()
         elif path == "/api/status":
             self._send_json(task_manager.get_status())
         elif path == "/api/logs":
@@ -2512,17 +2515,104 @@ class RequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(content)
 
+    def _serve_lifecycle(self):
+        global _ACTIVE_STREAMS, _EVER_CONNECTED, _LAST_EMPTY_TS
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-store")
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+        try:
+            self.wfile.write(b": connected\n\n")
+            self.wfile.flush()
+        except Exception:
+            return
+
+        with _LIFECYCLE_LOCK:
+            _ACTIVE_STREAMS += 1
+            _EVER_CONNECTED = True
+
+        sock = self.connection
+        try:
+            while not _SHUTTING_DOWN.is_set():
+                rlist, _, _ = select.select([sock], [], [], 10.0)
+                if rlist:
+                    try:
+                        data = sock.recv(1, socket.MSG_PEEK)
+                    except BlockingIOError:
+                        continue
+                    except Exception:
+                        break
+                    if not data:
+                        break
+                    try:
+                        sock.recv(1024)
+                    except Exception:
+                        break
+                else:
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+        except Exception:
+            pass
+        finally:
+            with _LIFECYCLE_LOCK:
+                _ACTIVE_STREAMS = max(0, _ACTIVE_STREAMS - 1)
+                if _ACTIVE_STREAMS == 0:
+                    _LAST_EMPTY_TS = time.monotonic()
+
     def log_message(self, format, *args):
         return
 
+
+_LIFECYCLE_LOCK = threading.Lock()
+_ACTIVE_STREAMS = 0
+_EVER_CONNECTED = False
+_LAST_EMPTY_TS = 0.0
+_SHUTTING_DOWN = threading.Event()
+
+
+class LocalThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def _lifecycle_watchdog(server):
+    start_ts = time.monotonic()
+    while not _SHUTTING_DOWN.is_set():
+        time.sleep(0.5)
+        now = time.monotonic()
+        should_exit = False
+        with _LIFECYCLE_LOCK:
+            if _EVER_CONNECTED:
+                if _ACTIVE_STREAMS == 0 and _LAST_EMPTY_TS > 0 and (now - _LAST_EMPTY_TS) >= 3.5:
+                    should_exit = True
+            elif (now - start_ts) >= 60.0:
+                should_exit = True
+        if should_exit:
+            _SHUTTING_DOWN.set()
+            for mgr in (task_manager, proxy_task_manager, domain_task_manager):
+                try:
+                    mgr.stop()
+                except Exception:
+                    pass
+            try:
+                server.shutdown()
+            except Exception:
+                os._exit(0)
+            break
+
+
 def run_server():
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), RequestHandler)
-    print(f"CF-Pulse WebUI (Threading) 已就绪: http://127.0.0.1:{PORT} (局域网支持: http://0.0.0.0:{PORT})")
+    bind_host = os.environ.get("CF_PULSE_HOST", "127.0.0.1")
+    server = LocalThreadingHTTPServer((bind_host, PORT), RequestHandler)
+    threading.Thread(target=_lifecycle_watchdog, args=(server,), daemon=True).start()
+    print(f"CF-Pulse WebUI 已就绪: http://{bind_host}:{PORT}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        _SHUTTING_DOWN.set()
         server.server_close()
 
 if __name__ == "__main__":

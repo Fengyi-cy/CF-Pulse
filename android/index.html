@@ -1711,6 +1711,20 @@
         showToast(`已复制 ${cachedDomainResults.length} 个优选域名，可直接贴入各类 CF 节点面板！`);
       });
     }
+
+    // 页面生命周期联动：所有标签页关闭后后台服务自动退出，刷新页面不断连
+    (function initLifecycleLink() {
+      if (typeof EventSource === 'undefined') return;
+      let es = new EventSource('/api/lifecycle');
+      window.addEventListener('pagehide', () => {
+        try { if (es) { es.close(); es = null; } } catch (e) {}
+      });
+      window.addEventListener('pageshow', (ev) => {
+        if (ev.persisted && !es) {
+          try { es = new EventSource('/api/lifecycle'); } catch (e) {}
+        }
+      });
+    })();
   </script>
 </body>
 </html>
