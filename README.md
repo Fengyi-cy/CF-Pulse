@@ -8,7 +8,7 @@
     <img src="https://img.shields.io/badge/Workflow-纯内存零文件留存-10B981?style=flat-square" alt="Zero Footprint" />
     <img src="https://img.shields.io/badge/Cloudflare-全系列节点项目通用-F59E0B?style=flat-square" alt="Universal CF" />
     <img src="https://img.shields.io/badge/Gemini-实时穿透验真-6366F1?style=flat-square" alt="Gemini Check" />
-    <img src="https://img.shields.io/badge/License-MIT-64748B?style=flat-square" alt="MIT License" />
+    <img src="https://img.shields.io/badge/License-AGPL--3.0-64748B?style=flat-square" alt="AGPL-3.0 License" />
   </p>
 
   <br />
@@ -26,8 +26,8 @@
 
 | 模块 | 核心作用 | 亮点特性 |
 | :--- | :--- | :--- |
-| **⚡ CDN 边缘节点优选** | 测出你当前宽带到 Cloudflare 最快、零丢包的入口 IP | 支持 CF 官方库 + 非 CF 第三方反代库 + 家宽过滤；**内置 Gemini 实测过滤**；支持纯 IP / `IP:端口` / 带备注通用格式一键复制 |
-| **🛡️ ProxyIP 智能优选** | 精准挑出新加坡/日本/香港/韩国/台湾/美欧高可用反代出口 | 接入 **4800+ 活跃多源分国库**（`bestcf` 分国库 + `cmliu` 国标库 + 社区实测双通池 + `xgonce`），**复制纯 IP 不带端口** |
+| **⚡ CDN 边缘节点优选** | 测出你当前宽带到 Cloudflare 最快、零丢包的入口 IP | 支持 CF 官方库 + 非 CF 第三方反代库；**内置 Gemini 实测过滤**；支持纯 IP / `IP:端口` / 带备注通用格式一键复制 |
+| **🛡️ ProxyIP 智能优选** | 精准挑出新加坡/日本/香港/韩国/台湾/美欧高可用反代出口 | 接入 **4800+ 活跃多源分国库**（`bestcf` 分国库 + `cmliu` 国标库 + 社区实测双通池 + `xgonce`），**支持实时家宽/蜂窝 IP 验真**，**复制纯 IP 不带端口** |
 | **🌐 优选域名测速** | 全量合并多源优选域名，指定地区自动附带固定地区反代域名 | 聚合 **CF-Pages-BestCF + bestcf/cfyxip 全子库**，指定日本/新加坡等地区时自动附带 `反代指定` 域名（多 IP 容错）实现指哪打哪，支持 **Gemini 穿透验真** |
 
 > **纯净无留存原则**：测速过程产生的临时文件在内存解析完毕后立即销毁，日志不刷「已写入文件」提示，界面移除 CSV 导出按钮，全程**即测即复制、零磁盘残留**。
@@ -145,4 +145,4 @@ CF-Pulse/
 
 ## 🔒 协议与声明
 
-本项目仅供个人网络质量诊断、链路优选与技术学习使用，遵循 **MIT License** 开源。
+本项目仅供个人网络质量诊断、链路优选与技术学习使用，遵循 **[GNU Affero General Public License v3.0 (AGPL-3.0)](./LICENSE)** 开源协议。

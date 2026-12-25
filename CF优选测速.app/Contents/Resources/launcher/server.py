@@ -610,24 +610,19 @@ class TaskManager:
             ip_version = params.get("ip_version", "ipv4")
             sample_count = int(params.get("sample_count", 150))
             source_mode = params.get("source_mode", "official").strip()
-            residential_only = bool(params.get("residential_only", False))
-            if residential_only:
-                source_mode = "proxy_pool"
             region = params.get("region", "SJC,LAX,SFO,SEA").strip()
             port = int(params.get("port", 443))
             use_custom_file = False
-            ip_type_map = {}
 
             sys_proxy = get_system_proxy_url()
             if sys_proxy and _is_proxy_alive(sys_proxy):
                 self.add_log(f"[⚠️ 提示] 检测到本机正开启系统代理 ({sys_proxy})，测速结果可能被代理污染，建议测速时直连或放行白名单。")
 
-            # 1. 抽样处理（支持 CF 官方网段 vs 非 CF 第三方地区反代库 / 住宅家宽专属）
+            # 1. 抽样处理（支持 CF 官方网段 vs 非 CF 第三方地区反代库）
             if source_mode == "proxy_pool":
                 target_countries, target_colos = parse_region_targets(region)
-                mode_tag = "非 CF 住宅家宽库 (RES/MOB)" if residential_only else "非 CF 第三方反代库"
-                self.add_log(f"[*] 源模式: {mode_tag} | 目标地区: [{region}] -> 国家 {target_countries or 'ALL'} | 端口: {port}")
-                pool = proxy_task_manager.get_candidates_for_region(region, port=port, logger=self.add_log, residential_only=residential_only)
+                self.add_log(f"[*] 源模式: 非 CF 第三方反代库 | 目标地区: [{region}] -> 国家 {target_countries or 'ALL'} | 端口: {port}")
+                pool = proxy_task_manager.get_candidates_for_region(region, port=port, logger=self.add_log)
                 raw_candidates = []
                 seen_ip = set()
                 for item in pool:
@@ -635,9 +630,8 @@ class TaskManager:
                     if ip_val not in seen_ip and ":" not in ip_val and not is_cf_official_ip(ip_val):
                         seen_ip.add(ip_val)
                         raw_candidates.append(item)
-                        ip_type_map[ip_val] = item.get("ip_type", "UNK")
                 if not raw_candidates:
-                    self.add_log("[!] 未拉取到匹配的第三方反代/家宽 IP，请检查网络或切换地区后重试。")
+                    self.add_log("[!] 未拉取到匹配的第三方反代 IP，请检查网络或切换地区后重试。")
                     return
 
                 # 预抽取候选（适当放大 1.5 倍以抵消照妖镜淘汰的隐藏 CF 段和死节点）
@@ -806,9 +800,6 @@ class TaskManager:
                 gemini_only = bool(params.get("gemini_only", False))
                 fetch_limit = max(limit * 3, 25) if gemini_only else limit
                 parsed = self._parse_csv(RESULT_CSV, limit=fetch_limit, port=port)
-                for item in parsed:
-                    if item["ip"] in ip_type_map:
-                        item["ip_type"] = ip_type_map[item["ip"]]
 
                 if gemini_only and parsed:
                     self.add_log(f"[✨ Gemini 过滤] 正在剔除受限机房并通过 CFPilot 实测 {len(parsed)} 个候选节点是否真能打开 Gemini...")
@@ -1255,7 +1246,7 @@ class ProxyIPTaskManager:
         return self.cached_sources
 
     def get_candidates_for_region(self, region, port=443, logger=None, residential_only=False):
-        """先按目标地区精准拉取与预过滤，再按家宽类型与端口筛选，彻底告别盲抽"""
+        """先按目标地区精准拉取与预过滤，再按端口筛选，彻底告别盲抽"""
         log = logger or self.add_log
         target_countries, target_colos = parse_region_targets(region)
         pool = []
@@ -1284,15 +1275,6 @@ class ProxyIPTaskManager:
             if key not in seen:
                 seen.add(key)
                 pool.append(it)
-
-        # 2.5 住宅/蜂窝家宽专属过滤
-        if residential_only:
-            res_pool = [c for c in pool if c.get("ip_type") in ("RES", "MOB")]
-            if res_pool:
-                log(f"[🏠 家宽模式] 已过滤普通机房，精准锁定 {len(res_pool)} 个住宅/蜂窝家宽候选 IP (原 {len(pool)} 个)")
-                pool = res_pool
-            else:
-                log(f"[🏠 家宽模式] 当前分国源未标注家宽标签，保留全部 {len(pool)} 个候选以防空池")
 
         # 3. 按端口筛选（port == 0 表示不限端口；精确匹配偏少时补充其他 TLS 端口）
         if port and int(port) > 0:
@@ -1424,9 +1406,16 @@ class ProxyIPTaskManager:
                     for dom, cc_hint in self.BUILTIN_PROXY_DOMAINS:
                         candidates.append({"domain": dom, "ip": "", "port": target_port or 443, "loc": cc_hint})
             else:
-                pool = self.get_candidates_for_region(region, port=target_port, logger=self.add_log, residential_only=residential_only)
+                pool = self.get_candidates_for_region(region, port=target_port, logger=self.add_log)
                 random.shuffle(pool)
-                candidates = pool[:sample_count]
+                if residential_only:
+                    # 上游库里真家宽占比低，自动适度放大采样池以提高命中率
+                    effective_sample = min(len(pool), max(sample_count, 180))
+                    if effective_sample > sample_count:
+                        self.add_log(f"[🏠 家宽模式] 已自动扩大探测池至 {effective_sample} 个候选，测活后将实时核验住宅/蜂窝宽带属性...")
+                    candidates = pool[:effective_sample]
+                else:
+                    candidates = pool[:sample_count]
 
             if not candidates:
                 self.add_log("\n[!] 目标条件下没有可用候选节点，请尝试点击「同步云端最新反代库」或切换端口为「全部端口」。")
@@ -1512,6 +1501,33 @@ class ProxyIPTaskManager:
                 return
 
             valid_nodes.sort(key=lambda x: x["total_delay"])
+
+            # 阶段 1.5: 家宽模式实时 IP 归属验真（剔除机房/云厂，只留真住宅/蜂窝）
+            if residential_only and valid_nodes:
+                self.add_log(f"\n[*] 家宽实时验真: 正在核验 {len(valid_nodes)} 个存活节点的真实运营商与机房属性...")
+                intel_map = classify_ips_residential([n["ip"] for n in valid_nodes], logger=self.add_log)
+                res_nodes = []
+                dc_dropped = 0
+                for n in valid_nodes:
+                    info = intel_map.get(n["ip"], {})
+                    n["ip_type"] = info.get("ip_type", "UNK")
+                    n["isp"] = info.get("isp", "")
+                    if info.get("country_code") and n.get("loc") in ("", "N/A"):
+                        n["loc"] = info["country_code"]
+                    if n["ip_type"] in ("RES", "MOB"):
+                        res_nodes.append(n)
+                        tag = "📱 蜂窝" if n["ip_type"] == "MOB" else "🏠 住宅"
+                        self.add_log(f"    [✓] {tag}家宽确认: {n['ip']}:{n['port']} | {n['loc']} | {n['isp'] or '未知运营商'} | 延迟: {n['total_delay']}ms")
+                    else:
+                        dc_dropped += 1
+                if not res_nodes:
+                    self.add_log(f"\n[!] 家宽验真完成：本轮 {len(valid_nodes)} 个存活节点均为机房/云厂 IP（已全部剔除）。")
+                    self.add_log("[提示] 建议将「采样数量」调大（如 200+）或切换地区后重试，不再混入机房 IP 凑数。")
+                    with self.lock:
+                        self.results = []
+                    return
+                self.add_log(f"[✓] 家宽验真完成！剔除 {dc_dropped} 个机房/云厂 IP，锁定 {len(res_nodes)} 个真实住宅/蜂窝家宽节点。")
+                valid_nodes = res_nodes
 
             # 阶段 2: 对延迟最快的候选做真实下载速率测速
             if do_speed_test and valid_nodes:
@@ -2036,6 +2052,122 @@ def fetch_cf_trace_info():
             except Exception:
                 pass
     return {"error": "Cloudflare 站点出站探测失败（ProxyIP 可能未生效或已失效）"}
+
+_IDC_KEYWORDS = (
+    "cloud", "hosting", "datacenter", "data center", "server", "vps", "colocation",
+    "amazon", "aws", "google", "oracle", "digitalocean", "vultr", "linode", "akamai",
+    "hetzner", "ovh", "alibaba", "aliyun", "tencent", "huawei", "microsoft", "azure",
+    "cloudflare", "choopa", "zenlayer", "cogent", "ntt", "gtt", "leaseweb", "contabo",
+    "racknerd", "colocrossing", "psychz", "multacom", "buyvm", "frantech", "scaleway",
+    "upcloud", "kamatera", "dedipath", "hosthatch", "greencloud", "bandwagon", "it7",
+    "quadranet", "softlayer", "ibm", "equinix", "m247", "datapacket", "cdn77", "fastly",
+    "limelight", "edgio", "netlab", "sharktech", "dmit", "claw", "ucloud", "kingsoft",
+    "baidu", "jdcloud", "gcore", "krypt", "serverius", "tzulo", "privatelayer", "xtom",
+    "misaka", "akile", "hytron", "bwh", "hostinger", "ionos", "strato", "kamatera",
+    "datacamp", "cdn", "proxy", "vpn", "anonymous", "transit", "backbone", "hurricane electric",
+)
+
+
+def _is_idc_isp_text(isp_text):
+    low = (isp_text or "").lower()
+    return any(kw in low for kw in _IDC_KEYWORDS)
+
+
+def classify_ips_residential(ip_list, logger=None):
+    """批量实时识别 IP 是住宅家宽 (RES)、蜂窝 (MOB) 还是机房 (DC)：ip-api 批量初筛 + ipquery 复核"""
+    unique_ips = []
+    seen = set()
+    for ip in ip_list:
+        if ip and ip not in seen:
+            seen.add(ip)
+            unique_ips.append(ip)
+    if not unique_ips:
+        return {}
+
+    proxy_url = get_system_proxy_url()
+    proxy_args = ["-x", proxy_url] if proxy_url else ["--noproxy", "*"]
+    result = {}
+    ipapi_ok = False
+
+    # 1. ip-api.com/batch 批量初筛（每批最多 100 个，1 次 HTTP 请求完成）
+    for i in range(0, len(unique_ips), 100):
+        chunk = unique_ips[i:i + 100]
+        try:
+            cmd = [
+                "curl", "-sS", "-m", "8", "-X", "POST",
+                "-H", "Content-Type: application/json",
+                "-d", json.dumps(chunk),
+            ] + proxy_args + [
+                "http://ip-api.com/batch?fields=query,status,countryCode,isp,org,as,mobile,proxy,hosting"
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            if res.returncode == 0 and res.stdout.strip().startswith("["):
+                rows = json.loads(res.stdout)
+                ipapi_ok = True
+                for row in rows:
+                    ip_val = row.get("query", "")
+                    if not ip_val or row.get("status") != "success":
+                        continue
+                    isp = row.get("isp", "") or row.get("org", "")
+                    org = row.get("org", "")
+                    asn_str = row.get("as", "")
+                    cc = row.get("countryCode", "")
+                    combined = f"{isp} {org} {asn_str}"
+                    is_dc = bool(row.get("hosting", False)) or is_cf_official_ip(ip_val) or _is_idc_isp_text(combined)
+                    is_mob = bool(row.get("mobile", False))
+                    if is_dc:
+                        ip_type = "DC"
+                    elif is_mob:
+                        ip_type = "MOB"
+                    else:
+                        ip_type = "RES"
+                    result[ip_val] = {"ip_type": ip_type, "isp": isp, "country_code": cc}
+        except Exception:
+            continue
+
+    # 2. 对初筛为 RES/MOB 的候选（或 ip-api 失败时的全部 IP）用 ipquery.io 并发复核
+    to_verify = [ip for ip in unique_ips if result.get(ip, {}).get("ip_type") in ("RES", "MOB")]
+    if not ipapi_ok:
+        to_verify = unique_ips[:40]
+        if logger:
+            logger("[提示] ip-api 批量接口暂不可用，自动切换 ipquery.io 逐个核验...")
+
+    def _verify_one(ip_val):
+        try:
+            cmd = ["curl", "-sS", "-m", "4"] + proxy_args + [f"https://api.ipquery.io/{ip_val}"]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            if res.returncode == 0 and res.stdout.strip().startswith("{"):
+                return ip_val, json.loads(res.stdout)
+        except Exception:
+            pass
+        return ip_val, None
+
+    if to_verify:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+            for ip_val, data in ex.map(_verify_one, to_verify):
+                if not data:
+                    continue
+                isp_d = data.get("isp", {}) or {}
+                risk = data.get("risk", {}) or {}
+                loc = data.get("location", {}) or {}
+                isp_name = isp_d.get("isp", "") or isp_d.get("org", "")
+                org_name = isp_d.get("org", "")
+                prev = result.get(ip_val, {"ip_type": "UNK", "isp": "", "country_code": ""})
+                final_isp = prev["isp"] or isp_name
+                final_cc = prev["country_code"] or loc.get("country_code", "")
+                combined = f"{final_isp} {org_name} {isp_d.get('asn', '')}"
+                is_dc = bool(risk.get("is_datacenter", False)) or is_cf_official_ip(ip_val) or _is_idc_isp_text(combined)
+                is_mob = bool(risk.get("is_mobile", False)) or prev["ip_type"] == "MOB"
+                if is_dc:
+                    ip_type = "DC"
+                elif is_mob:
+                    ip_type = "MOB"
+                else:
+                    ip_type = "RES"
+                result[ip_val] = {"ip_type": ip_type, "isp": final_isp, "country_code": final_cc}
+
+    return result
+
 
 def get_ip_intel(ip_str):
     if not ip_str:
